@@ -1,0 +1,206 @@
+/**
+ * Tool governance & UX metadata for the Headquarters AI Business Assistant.
+ *
+ * - Read tools & low-risk reversible creates/updates run automatically.
+ * - High-impact external, financial-final, or destructive tools require
+ *   explicit inline user approval via AI SDK `toolApproval`.
+ */
+
+export const APPROVAL_REQUIRED_TOOLS = new Set<string>([
+	'send_invoice',
+	'void_invoice',
+	'send_quote',
+	'accept_quote',
+	'reject_quote',
+	'create_payment',
+	'allocate_payment',
+	'reverse_payment',
+	'compose_entity_email',
+	'reply_email',
+	'launch_campaign',
+	'cancel_campaign',
+	'convert_lead',
+	'delete_card',
+	'delete_email_template',
+	'delete_tag'
+]);
+
+const MUTATING_PREFIXES = [
+	'create_',
+	'update_',
+	'delete_',
+	'send_',
+	'accept_',
+	'reject_',
+	'mark_',
+	'void_',
+	'allocate_',
+	'reverse_',
+	'adjust_',
+	'replace_',
+	'launch_',
+	'cancel_',
+	'add_',
+	'convert_',
+	'compose_',
+	'reply_'
+];
+
+export function requiresToolApproval(toolName: string): boolean {
+	return APPROVAL_REQUIRED_TOOLS.has(toolName);
+}
+
+export function isMutatingTool(toolName: string): boolean {
+	return MUTATING_PREFIXES.some((prefix) => toolName.startsWith(prefix));
+}
+
+export function approvalReasonForTool(toolName: string): string {
+	switch (toolName) {
+		case 'send_invoice':
+			return 'Emails the invoice PDF to the client and marks it sent.';
+		case 'void_invoice':
+			return 'Permanently voids this invoice in your books.';
+		case 'send_quote':
+			return 'Marks this quote as sent and locks draft editing.';
+		case 'accept_quote':
+			return 'Marks this quote as accepted.';
+		case 'reject_quote':
+			return 'Marks this quote as rejected.';
+		case 'create_payment':
+			return 'Records a financial payment in your ledger.';
+		case 'allocate_payment':
+			return 'Allocates payment funds to invoices or bills.';
+		case 'reverse_payment':
+			return 'Reverses a recorded payment and reopens balances.';
+		case 'compose_entity_email':
+			return 'Sends a live email from your connected mailbox.';
+		case 'reply_email':
+			return 'Sends a live email reply from your connected mailbox.';
+		case 'launch_campaign':
+			return 'Freezes recipients and starts sending campaign emails.';
+		case 'cancel_campaign':
+			return 'Cancels an active or scheduled email campaign.';
+		case 'convert_lead':
+			return 'Converts this lead to won and creates/links a client.';
+		case 'delete_card':
+		case 'delete_email_template':
+		case 'delete_tag':
+			return 'Removes this record from active views.';
+		default:
+			return 'This action modifies external or financial records.';
+	}
+}
+
+const TOOL_LABELS: Record<string, string> = {
+	search_crm: 'Search workspace',
+	get_dashboard_summary: 'Load financial summary',
+	list_org_members: 'Load team members',
+	get_org_config: 'Load org settings',
+	list_tax_rates: 'Load tax rates',
+	list_org_timeline: 'Load recent activity',
+	list_entity_timeline: 'Load entity timeline',
+	list_contacts: 'List contacts',
+	get_contact: 'Get contact',
+	create_contact: 'Create contact',
+	update_contact: 'Update contact',
+	list_clients: 'List clients',
+	get_client: 'Get client',
+	create_client: 'Create client',
+	update_client: 'Update client',
+	list_leads: 'List leads',
+	get_lead: 'Get lead',
+	create_lead: 'Create lead',
+	update_lead: 'Update lead',
+	convert_lead: 'Convert lead to client',
+	list_tasks: 'List tasks',
+	get_task: 'Get task',
+	create_task: 'Create task',
+	update_task: 'Update task',
+	add_timeline_note: 'Add timeline note',
+	list_projects: 'List projects',
+	get_project: 'Get project',
+	create_project: 'Create project',
+	update_project: 'Update project',
+	create_card: 'Create board card',
+	update_card: 'Update board card',
+	delete_card: 'Delete board card',
+	list_meetings: 'List meetings',
+	get_meeting: 'Get meeting',
+	create_meeting: 'Create meeting',
+	update_meeting: 'Update meeting',
+	list_quotes: 'List quotes',
+	get_quote: 'Get quote',
+	create_quote: 'Create draft quote',
+	update_quote: 'Update draft quote',
+	send_quote: 'Send quote',
+	accept_quote: 'Accept quote',
+	reject_quote: 'Reject quote',
+	list_invoices: 'List invoices',
+	get_invoice: 'Get invoice',
+	create_invoice: 'Create draft invoice',
+	update_invoice: 'Update draft invoice',
+	mark_invoice_sent: 'Mark invoice sent',
+	send_invoice: 'Email & send invoice',
+	void_invoice: 'Void invoice',
+	create_invoice_from_quote: 'Create invoice from quote',
+	list_payments: 'List payments',
+	get_payment: 'Get payment',
+	create_payment: 'Record payment',
+	allocate_payment: 'Allocate payment',
+	reverse_payment: 'Reverse payment',
+	list_products: 'List products',
+	get_product: 'Get product',
+	create_product: 'Create product',
+	update_product: 'Update product',
+	adjust_product_stock: 'Adjust product stock',
+	list_product_categories: 'List product categories',
+	get_product_category: 'Get product category',
+	create_product_category: 'Create product category',
+	update_product_category: 'Update product category',
+	list_vendors: 'List vendors',
+	get_vendor: 'Get vendor',
+	create_vendor: 'Create vendor',
+	update_vendor: 'Update vendor',
+	list_bills: 'List bills',
+	get_bill: 'Get bill',
+	create_bill: 'Create draft bill',
+	update_bill: 'Update draft bill',
+	list_recurring_invoices: 'List recurring schedules',
+	get_recurring_invoice: 'Get recurring schedule',
+	list_notes: 'List private notes',
+	get_note: 'Get private note',
+	create_note: 'Create note',
+	update_note: 'Update note',
+	list_my_emails: 'Check inbox emails',
+	list_entity_emails: 'List entity emails',
+	compose_entity_email: 'Send email',
+	reply_email: 'Send email reply',
+	list_email_templates: 'List email templates',
+	get_email_template: 'Get email template',
+	create_email_template: 'Create email template',
+	update_email_template: 'Update email template',
+	delete_email_template: 'Delete email template',
+	list_tags: 'List tags',
+	create_tag: 'Create tag',
+	update_tag: 'Update tag',
+	delete_tag: 'Delete tag',
+	list_entity_tags: 'List entity tags',
+	replace_entity_tags: 'Update entity tags',
+	list_campaigns: 'List campaigns',
+	get_campaign: 'Get campaign',
+	create_campaign: 'Create campaign',
+	update_campaign: 'Update campaign',
+	launch_campaign: 'Launch campaign',
+	cancel_campaign: 'Cancel campaign',
+	list_entity_documents: 'List entity documents',
+	list_playbooks: 'List playbooks',
+	get_playbook: 'Get playbook',
+	list_notifications: 'Check notifications'
+};
+
+export function labelForTool(toolName: string): string {
+	return (
+		TOOL_LABELS[toolName] ??
+		toolName.replace(/_/g, ' ').replace(/\b\w/g, (char) => char.toUpperCase())
+	);
+}

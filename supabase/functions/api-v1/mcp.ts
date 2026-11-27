@@ -22,6 +22,11 @@ import { handleProjects } from './projects.ts'
 import { handleQuotes } from './quotes.ts'
 import { handleTasks } from './tasks.ts'
 import { handleTimelineEvents } from './timeline-events.ts'
+import {
+  callExtendedTool,
+  EXTENDED_TOOLS,
+  filterToolsForAuth,
+} from './mcp-extended.ts'
 
 type MembershipRole = Database['public']['Tables']['memberships']['Row']['role']
 
@@ -30,8 +35,8 @@ export type McpAuth = {
   userId: string | null
   membership: { id: string; role: MembershipRole }
   orgId: string
-  actorType: 'api_key'
-  apiKeyId: string
+  actorType: 'user' | 'api_key'
+  apiKeyId: string | null
 }
 
 type JsonRpcId = string | number | null
@@ -1615,7 +1620,17 @@ const TOOLS: ToolDef[] = [
 ]
 
 export function listMcpTools(): ToolDef[] {
-  return TOOLS
+  return [...TOOLS, ...EXTENDED_TOOLS]
+}
+
+function mcpActorContext(auth: McpAuth): { actorType: 'api_key'; apiKeyId: string } | { actorType: 'user' } {
+  return auth.actorType === 'api_key' && auth.apiKeyId
+    ? { actorType: 'api_key', apiKeyId: auth.apiKeyId }
+    : { actorType: 'user' }
+}
+
+function apiKeyActorUserId(auth: McpAuth): string | null {
+  return auth.actorType === 'api_key' ? requireUserBackedActor(auth.userId) : null
 }
 
 export function parseJsonRpcRequest(value: unknown): JsonRpcRequest {
@@ -2076,32 +2091,18 @@ export async function callTool(
     }
     case 'create_contact': {
       assertCanAccessContacts(membership.role, 'POST')
-      if (!auth.userId) {
-        throw new ApiError(
-          403,
-          'FORBIDDEN',
-          'This route requires a user-backed actor (JWT or API key with created_by)',
-        )
-      }
       const response = await handleContacts(
         syntheticRequest('POST', '/api/v1/contacts', args),
         db,
         '/api/v1/contacts',
         orgId,
         requestId,
-        auth.userId,
+        apiKeyActorUserId(auth),
       )
       return await toolResultFromHttp(response)
     }
     case 'update_contact': {
       assertCanAccessContacts(membership.role, 'PATCH')
-      if (!auth.userId) {
-        throw new ApiError(
-          403,
-          'FORBIDDEN',
-          'This route requires a user-backed actor (JWT or API key with created_by)',
-        )
-      }
       const id = parseUuid(requireString(args, 'id'), 'id')
       const version = requireVersion(args)
       const { id: _id, version: _version, ...patch } = args
@@ -2114,7 +2115,7 @@ export async function callTool(
         path,
         orgId,
         requestId,
-        auth.userId,
+        apiKeyActorUserId(auth),
       )
       return await toolResultFromHttp(response)
     }
@@ -2244,7 +2245,7 @@ export async function callTool(
         membership.role,
         membership.id,
         requestId,
-        { actorType: 'api_key', apiKeyId: auth.apiKeyId },
+        mcpActorContext(auth),
       )
       return await toolResultFromHttp(response)
     }
@@ -2260,7 +2261,7 @@ export async function callTool(
         membership.role,
         membership.id,
         requestId,
-        { actorType: 'api_key', apiKeyId: auth.apiKeyId },
+        mcpActorContext(auth),
       )
       return await toolResultFromHttp(response)
     }
@@ -2278,7 +2279,7 @@ export async function callTool(
         membership.role,
         membership.id,
         requestId,
-        { actorType: 'api_key', apiKeyId: auth.apiKeyId },
+        mcpActorContext(auth),
       )
       return await toolResultFromHttp(response)
     }
@@ -2298,7 +2299,7 @@ export async function callTool(
         membership.role,
         membership.id,
         requestId,
-        { actorType: 'api_key', apiKeyId: auth.apiKeyId },
+        mcpActorContext(auth),
       )
       return await toolResultFromHttp(response)
     }
@@ -2324,7 +2325,7 @@ export async function callTool(
         membership.role,
         auth.userId,
         requestId,
-        { actorType: 'api_key', apiKeyId: auth.apiKeyId },
+        mcpActorContext(auth),
       )
       return await toolResultFromHttp(response)
     }
@@ -2357,7 +2358,6 @@ export async function callTool(
     }
     case 'create_project': {
       assertCanAccessProjects(membership.role, 'POST')
-      const actorUserId = requireUserBackedActor(auth.userId)
       const response = await handleProjects(
         syntheticRequest('POST', '/api/v1/projects', args),
         db,
@@ -2365,7 +2365,7 @@ export async function callTool(
         orgId,
         membership.role,
         requestId,
-        actorUserId,
+        apiKeyActorUserId(auth),
       )
       return await toolResultFromHttp(response)
     }
@@ -2547,7 +2547,7 @@ export async function callTool(
         '/api/v1/quotes',
         orgId,
         requestId,
-        requireUserBackedActor(auth.userId),
+        apiKeyActorUserId(auth),
       )
       return await toolResultFromHttp(response)
     }
@@ -2561,26 +2561,24 @@ export async function callTool(
         path,
         orgId,
         requestId,
-        requireUserBackedActor(auth.userId),
+        apiKeyActorUserId(auth),
       )
       return await toolResultFromHttp(response)
     }
     case 'create_quote': {
       assertCanAccessQuotes(membership.role, 'POST')
-      const actorUserId = requireUserBackedActor(auth.userId)
       const response = await handleQuotes(
         syntheticRequest('POST', '/api/v1/quotes', args),
         db,
         '/api/v1/quotes',
         orgId,
         requestId,
-        actorUserId,
+        apiKeyActorUserId(auth),
       )
       return await toolResultFromHttp(response)
     }
     case 'update_quote': {
       assertCanAccessQuotes(membership.role, 'PATCH')
-      const actorUserId = requireUserBackedActor(auth.userId)
       const id = parseUuid(requireString(args, 'id'), 'id')
       const version = requireVersion(args)
       const { id: _id, version: _version, ...patch } = args
@@ -2593,7 +2591,7 @@ export async function callTool(
         path,
         orgId,
         requestId,
-        actorUserId,
+        apiKeyActorUserId(auth),
       )
       return await toolResultFromHttp(response)
     }
@@ -2660,7 +2658,7 @@ export async function callTool(
         '/api/v1/invoices',
         orgId,
         requestId,
-        requireUserBackedActor(auth.userId),
+        apiKeyActorUserId(auth),
       )
       return await toolResultFromHttp(response)
     }
@@ -2674,26 +2672,24 @@ export async function callTool(
         path,
         orgId,
         requestId,
-        requireUserBackedActor(auth.userId),
+        apiKeyActorUserId(auth),
       )
       return await toolResultFromHttp(response)
     }
     case 'create_invoice': {
       assertCanAccessInvoices(membership.role, 'POST')
-      const actorUserId = requireUserBackedActor(auth.userId)
       const response = await handleInvoices(
         syntheticRequest('POST', '/api/v1/invoices', args),
         db,
         '/api/v1/invoices',
         orgId,
         requestId,
-        actorUserId,
+        apiKeyActorUserId(auth),
       )
       return await toolResultFromHttp(response)
     }
     case 'update_invoice': {
       assertCanAccessInvoices(membership.role, 'PATCH')
-      const actorUserId = requireUserBackedActor(auth.userId)
       const id = parseUuid(requireString(args, 'id'), 'id')
       const version = requireVersion(args)
       const { id: _id, version: _version, ...patch } = args
@@ -2706,7 +2702,7 @@ export async function callTool(
         path,
         orgId,
         requestId,
-        actorUserId,
+        apiKeyActorUserId(auth),
       )
       return await toolResultFromHttp(response)
     }
@@ -3277,8 +3273,11 @@ export async function callTool(
       )
       return await toolResultFromHttp(response)
     }
-    default:
+    default: {
+      const extended = await callExtendedTool(auth, name, args, requestId)
+      if (extended !== null) return extended
       throw new ApiError(404, 'NOT_FOUND', `Unknown tool: ${name}`)
+    }
   }
 }
 
@@ -3364,7 +3363,7 @@ async function dispatchJsonRpc(
   if (method === 'tools/list') {
     return {
       status: 200,
-      body: rpcResult(message.id, { tools: TOOLS }),
+      body: rpcResult(message.id, { tools: filterToolsForAuth(listMcpTools(), auth) }),
     }
   }
 

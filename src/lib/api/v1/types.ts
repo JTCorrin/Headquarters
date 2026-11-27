@@ -2664,3 +2664,25 @@ export interface ApiAuditEventListParams {
 	action?: string;
 	actor_id?: string;
 }
+
+export interface ApiAssistantThread {
+	id: string;
+	org_id: string;
+	owner_membership_id: string;
+	created_at: string;
+	updated_at: string;
+	version: number;
+	title: string;
+	last_message_at: string;
+}
+
+export interface ApiAssistantMessageRecord {
+	id: string;
+	role: 'user' | 'assistant' | 'system';
+	parts: unknown[];
+	created_at?: string;
+}
+
+export interface ApiAssistantThreadDetail extends ApiAssistantThread {
+	messages: ApiAssistantMessageRecord[];
+}

@@ -930,6 +930,33 @@ export type NoteRow = {
   search: unknown
 }
 
+export type AssistantThreadRow = {
+  id: string
+  org_id: string
+  owner_membership_id: string
+  created_at: string
+  updated_at: string
+  created_by: string | null
+  updated_by: string | null
+  deleted_at: string | null
+  version: number
+  title: string
+  last_message_at: string
+}
+
+export type AssistantMessageRow = {
+  id: string
+  org_id: string
+  thread_id: string
+  owner_membership_id: string
+  message_key: string
+  role: 'user' | 'assistant' | 'system'
+  parts: Json
+  position: number
+  created_at: string
+  updated_at: string
+}
+
 export type MeetingRow = {
   id: string
   org_id: string
@@ -1978,6 +2005,32 @@ export type Database = {
         Row: NoteRow
         Insert: NoteInsert
         Update: Partial<NoteInsert>
+        Relationships: []
+      }
+      assistant_threads: {
+        Row: AssistantThreadRow
+        Insert:
+          & Pick<AssistantThreadRow, 'org_id' | 'owner_membership_id'>
+          & Partial<Omit<AssistantThreadRow, 'id' | 'org_id' | 'owner_membership_id'>>
+        Update: Partial<Omit<AssistantThreadRow, 'id' | 'org_id' | 'owner_membership_id'>>
+        Relationships: []
+      }
+      assistant_messages: {
+        Row: AssistantMessageRow
+        Insert:
+          & Pick<
+            AssistantMessageRow,
+            'org_id' | 'thread_id' | 'owner_membership_id' | 'message_key' | 'role'
+          >
+          & Partial<
+            Omit<
+              AssistantMessageRow,
+              'id' | 'org_id' | 'thread_id' | 'owner_membership_id' | 'message_key' | 'role'
+            >
+          >
+        Update: Partial<
+          Omit<AssistantMessageRow, 'id' | 'org_id' | 'thread_id' | 'owner_membership_id'>
+        >
         Relationships: []
       }
       meetings: {

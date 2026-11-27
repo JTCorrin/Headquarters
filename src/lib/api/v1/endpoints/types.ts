@@ -20,6 +20,9 @@ import type {
 	ApiDocumentEntityType,
 	ApiAuditEvent,
 	ApiAuditEventListParams,
+	ApiAssistantMessageRecord,
+	ApiAssistantThread,
+	ApiAssistantThreadDetail,
 	ApiTimelineEntityType,
 	ApiTimelineEvent,
 	ApiTimelineEventCreateBody,
@@ -896,4 +899,18 @@ export interface TimelineEventsEndpoints {
 
 export interface AuditEventsEndpoints {
 	list(params?: ApiAuditEventListParams, signal?: AbortSignal): Promise<ApiResult<ApiAuditEvent[]>>;
+}
+
+export interface AssistantThreadsEndpoints {
+	list(limit?: number, signal?: AbortSignal): Promise<ApiAssistantThread[]>;
+	create(title?: string, signal?: AbortSignal): Promise<ApiAssistantThread>;
+	get(id: string, signal?: AbortSignal): Promise<ApiAssistantThreadDetail>;
+	rename(id: string, title: string, signal?: AbortSignal): Promise<ApiAssistantThread>;
+	remove(id: string, signal?: AbortSignal): Promise<{ deleted: boolean; id: string }>;
+	saveMessages(
+		id: string,
+		messages: ApiAssistantMessageRecord[],
+		title?: string,
+		signal?: AbortSignal
+	): Promise<{ saved: number }>;
 }
