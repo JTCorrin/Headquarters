@@ -9,6 +9,7 @@ import {
 	isMcpToolError,
 	isMutatingTool,
 	labelForTool,
+	requiresAgentEmailApproval,
 	requiresToolApproval
 } from './policy.js';
 
@@ -194,5 +195,33 @@ describe('assistant catalog & policy', () => {
 		// Direct helper preserves error payloads
 		const errOut = { isError: true, structuredContent: { error: { message: 'Boom' } } };
 		expect(compactMcpToolOutput(errOut)).toEqual(errOut);
+	});
+
+	it('auto-allows send_agent_email for internal org members and requires approval for external recipients', () => {
+		const team = ['alice@acme.test', 'bob@acme.test'];
+
+		expect(
+			requiresAgentEmailApproval({ to: ['Alice@Acme.test'], subject: 'Hi', body_text: 'Yo' }, team)
+		).toBe(false);
+		expect(
+			requiresAgentEmailApproval(
+				{ to: ['alice@acme.test'], cc: ['bob@acme.test'], subject: 'Hi', body_text: 'Yo' },
+				team
+			)
+		).toBe(false);
+		expect(
+			requiresAgentEmailApproval(
+				{ to: ['alice@acme.test', 'client@external.com'], subject: 'Hi', body_text: 'Yo' },
+				team
+			)
+		).toBe(true);
+		expect(
+			requiresAgentEmailApproval(
+				{ to: ['alice@acme.test'], cc: ['client@external.com'], subject: 'Hi', body_text: 'Yo' },
+				team
+			)
+		).toBe(true);
+		expect(requiresAgentEmailApproval({ to: [] }, team)).toBe(true);
+		expect(requiresAgentEmailApproval({ to: ['alice@acme.test'] }, [])).toBe(true);
 	});
 });

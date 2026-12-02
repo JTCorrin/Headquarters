@@ -14,7 +14,11 @@ import {
 	type UIMessage
 } from 'ai';
 import { describe, expect, it } from 'vitest';
-import { approvalReasonForTool, requiresToolApproval } from '$lib/assistant/policy.js';
+import {
+	approvalReasonForTool,
+	requiresAgentEmailApproval,
+	requiresToolApproval
+} from '$lib/assistant/policy.js';
 import { formatStreamError, sanitizeMessagesForModel } from './tools.js';
 
 class InMemoryChatState {
@@ -107,9 +111,11 @@ function toolCallsStep(
 function createServerFetch(options: {
 	model: LanguageModel;
 	tools: Record<string, ReturnType<typeof dynamicTool>>;
+	internalMemberEmails?: string[];
 	failOnRequest?: (requestNumber: number) => Response | null;
 }) {
 	let requestCount = 0;
+	const internalEmails = options.internalMemberEmails ?? [];
 	const fetchImpl: typeof fetch = async (_url, init) => {
 		requestCount++;
 		const forcedFailure = options.failOnRequest?.(requestCount);
@@ -126,6 +132,15 @@ function createServerFetch(options: {
 			tools: options.tools,
 			toolCallConcurrency: 1,
 			toolApproval: ({ toolCall }) => {
+				if (toolCall.toolName === 'send_agent_email') {
+					if (requiresAgentEmailApproval(toolCall.input, internalEmails)) {
+						return {
+							type: 'user-approval',
+							reason: approvalReasonForTool('send_agent_email')
+						};
+					}
+					return undefined;
+				}
 				if (requiresToolApproval(toolCall.toolName)) {
 					return {
 						type: 'user-approval',
@@ -446,5 +461,77 @@ describe('assistant multi-tool approval & recovery flow', () => {
 
 		expect(chat.status).toBe('ready');
 		expect(chat.error).toBeUndefined();
+	});
+
+	it('auto-sends send_agent_email to internal org members and gates external recipients behind approval', async () => {
+		const sentTo: string[][] = [];
+		const tools = {
+			send_agent_email: dynamicTool({
+				description: 'Send agent email',
+				inputSchema: jsonSchema({
+					type: 'object',
+					properties: {
+						to: { type: 'array', items: { type: 'string' } },
+						subject: { type: 'string' },
+						body_text: { type: 'string' }
+					},
+					required: ['to', 'subject', 'body_text']
+				}),
+				execute: async (input) => {
+					const to = (input as { to: string[] }).to;
+					sentTo.push(to);
+					return {
+						content: [{ type: 'text', text: JSON.stringify({ sent: true, to }) }],
+						isError: false
+					};
+				}
+			})
+		};
+
+		// Turn 1: internal colleague -> auto-executes without approval
+		const { model } = makeMockModel([
+			toolCallsStep([
+				{
+					id: 'tc-internal',
+					name: 'send_agent_email',
+					input: { to: ['alice@acme.test'], subject: 'Summary', body_text: 'All clear' }
+				}
+			]),
+			textStep('Sent to Alice!'),
+			// Turn 2: external client -> requires inline approval
+			toolCallsStep([
+				{
+					id: 'tc-external',
+					name: 'send_agent_email',
+					input: { to: ['client@external.com'], subject: 'Update', body_text: 'Hello' }
+				}
+			]),
+			textStep('Sent to client after approval.')
+		]);
+
+		const { fetchImpl } = createServerFetch({
+			model,
+			tools,
+			internalMemberEmails: ['alice@acme.test', 'bob@acme.test']
+		});
+		const chat = new TestChat({
+			transport: new DefaultChatTransport({ api: '/api/assistant/chat', fetch: fetchImpl }),
+			sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses
+		});
+
+		await chat.sendMessage({ text: 'Email Alice the summary' });
+		await waitForIdle(chat);
+		expect(getPendingApprovalIds(chat)).toHaveLength(0);
+		expect(sentTo).toEqual([['alice@acme.test']]);
+
+		await chat.sendMessage({ text: 'Email client@external.com an update' });
+		await waitForIdle(chat);
+		const externalApprovals = getPendingApprovalIds(chat);
+		expect(externalApprovals).toHaveLength(1);
+		expect(sentTo).toEqual([['alice@acme.test']]);
+
+		await chat.addToolApprovalResponse({ id: externalApprovals[0], approved: true });
+		await waitForIdle(chat);
+		expect(sentTo).toEqual([['alice@acme.test'], ['client@external.com']]);
 	});
 });

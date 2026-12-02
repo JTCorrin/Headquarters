@@ -155,4 +155,35 @@ describe('assistant server provider resolution', () => {
 			);
 		}
 	});
+
+	it('forwards agent email and internal member email context from /assistant/provider', async () => {
+		const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+			new Response(
+				JSON.stringify({
+					data: {
+						provider: 'openrouter',
+						model: 'deepseek/deepseek-chat',
+						role: 'admin',
+						agent_email_configured: true,
+						agent_email_address: 'assistant@acme.test',
+						current_user_email: 'joe@acme.test',
+						internal_member_emails: ['joe@acme.test', 'sarah@acme.test']
+					}
+				}),
+				{ status: 200, headers: { 'content-type': 'application/json' } }
+			)
+		);
+
+		const transport = await resolveOrgAiTransport({
+			accessToken: 'jwt',
+			orgId: 'org-1',
+			fetchImpl
+		});
+
+		expect(transport.mode).toBe('proxy');
+		expect(transport.agentEmailConfigured).toBe(true);
+		expect(transport.agentEmailAddress).toBe('assistant@acme.test');
+		expect(transport.currentUserEmail).toBe('joe@acme.test');
+		expect(transport.internalMemberEmails).toEqual(['joe@acme.test', 'sarah@acme.test']);
+	});
 });

@@ -56,4 +56,10 @@ describe('appNavGroups', () => {
 		expect(hrefs).toContain('/org/team');
 		expect(hrefs).toContain('/settings');
 	});
+
+	it('exposes /org/integrations to admins for Agent Email while keeping /org/config owner-only', () => {
+		const hrefs = navHrefs(appNavGroups('Integrations', 'admin'));
+		expect(hrefs).toContain('/org/integrations');
+		expect(hrefs).not.toContain('/org/config');
+	});
 });

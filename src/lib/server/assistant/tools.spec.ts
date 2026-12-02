@@ -80,12 +80,12 @@ describe('assistant MCP tool schema sanitization & error formatting', () => {
 			}
 		});
 
-		const compacted = await tools.create_email_template.execute?.({}, {} as never);
+		const compacted = await tools.create_email_template.execute?.();
 		expect(compacted).toEqual({
 			content: [{ type: 'text', text: '{"data":[{"id":"1"}]}' }],
 			isError: false
 		});
-		const errored = await tools.failing_tool.execute?.({}, {} as never);
+		const errored = await tools.failing_tool.execute?.();
 		expect(errored).toEqual(rawError);
 		expect((tools.create_email_template.inputSchema as { jsonSchema: unknown }).jsonSchema).toEqual(
 			{
