@@ -19,6 +19,7 @@ import {
 	resolveOrgAiTransport,
 	resolveUpstreamBase
 } from '$lib/server/assistant/provider.js';
+import { formatStreamError, sanitizeMcpTools } from '$lib/server/assistant/tools.js';
 import type { RequestHandler } from './$types.js';
 
 interface AssistantChatRequestBody {
@@ -169,7 +170,7 @@ function createStubResponse(messages: UIMessage[], orgName: string): Response {
 	});
 }
 
-export const POST: RequestHandler = async ({ request, locals, fetch: eventFetch }) => {
+export const POST: RequestHandler = async ({ request, locals }) => {
 	let body: AssistantChatRequestBody;
 	try {
 		body = (await request.json()) as AssistantChatRequestBody;
@@ -213,7 +214,7 @@ export const POST: RequestHandler = async ({ request, locals, fetch: eventFetch 
 		aiTransport = await resolveOrgAiTransport({
 			accessToken,
 			orgId,
-			fetchImpl: eventFetch
+			fetchImpl: globalThis.fetch
 		});
 	} catch (error) {
 		if (error instanceof AssistantConfigError) {
@@ -252,6 +253,7 @@ export const POST: RequestHandler = async ({ request, locals, fetch: eventFetch 
 
 	try {
 		mcpClient = await createMCPClient({
+			protocolVersionDiscovery: false,
 			transport: {
 				type: 'http',
 				url: `${upstream}/mcp`,
@@ -259,7 +261,8 @@ export const POST: RequestHandler = async ({ request, locals, fetch: eventFetch 
 				redirect: 'error'
 			}
 		});
-		const tools = await mcpClient.tools();
+		const rawTools = await mcpClient.tools();
+		const tools = sanitizeMcpTools(rawTools);
 		const model = createLanguageModel(aiTransport);
 		const modelMessages = await convertToModelMessages(messages);
 
@@ -289,7 +292,12 @@ export const POST: RequestHandler = async ({ request, locals, fetch: eventFetch 
 				await closeMcp();
 			},
 			onError: async ({ error }) => {
-				console.error('Assistant stream error', error);
+				console.error('Assistant stream error', {
+					provider: aiTransport.provider,
+					model: aiTransport.model,
+					mode: aiTransport.mode,
+					detail: formatStreamError(error)
+				});
 				await closeMcp();
 			}
 		});
@@ -298,10 +306,7 @@ export const POST: RequestHandler = async ({ request, locals, fetch: eventFetch 
 			stream: result.stream,
 			tools,
 			originalMessages: messages,
-			onError: (error) => {
-				if (error instanceof Error) return error.message;
-				return 'Assistant encountered an error while responding.';
-			}
+			onError: (error) => formatStreamError(error)
 		});
 
 		return createUIMessageStreamResponse({

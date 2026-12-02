@@ -207,7 +207,8 @@
 	const chat = new Chat({
 		transport,
 		sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses,
-		onFinish: ({ message }) => {
+		onFinish: ({ message, isError, isAbort }) => {
+			if (isError || isAbort) return;
 			providerNotConfigured = false;
 			chatErrorMessage = null;
 			const mutated = (message.parts ?? []).some((part) => {
@@ -592,12 +593,12 @@
 					</div>
 					<Button size="sm" href="/org/integrations" class="rounded-full">Open Integrations</Button>
 				</div>
-			{:else if chatErrorMessage}
+			{:else if chatErrorMessage || chat.error}
 				<div
 					class="my-3 rounded-2xl border border-destructive/30 bg-destructive/8 px-4 py-3 text-xs text-destructive"
 					role="alert"
 				>
-					{chatErrorMessage}
+					{chatErrorMessage ?? extractErrorInfo(chat.error).message}
 				</div>
 			{/if}
 		</div>

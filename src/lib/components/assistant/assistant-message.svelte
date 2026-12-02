@@ -38,6 +38,15 @@
 			.trim()
 	);
 
+	const hasVisibleContent = $derived(
+		(message.parts ?? []).some(
+			(part) =>
+				(part.type === 'text' && part.text.trim().length > 0) ||
+				part.type === SPEC_DATA_PART_TYPE ||
+				isToolUIPart(part)
+		)
+	);
+
 	function approvalInfo(part: unknown): { id: string; reason?: string } | null {
 		if (!part || typeof part !== 'object') return null;
 		const rec = part as Record<string, unknown>;
@@ -110,6 +119,9 @@
 					{/if}
 				{/if}
 			{/each}
+			{#if !hasVisibleContent && isStreaming}
+				<p class="py-1 text-xs text-muted-foreground">Working…</p>
+			{/if}
 		</div>
 	</div>
 {/if}

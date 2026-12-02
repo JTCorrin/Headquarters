@@ -1388,6 +1388,7 @@ const TOOLS: ToolDef[] = [
         },
         merge_schema: {
           type: 'array',
+          items: { type: 'object', additionalProperties: true },
           description: 'Optional JSON array; defaults to []. Not enforced against placeholders.',
         },
       },
@@ -1416,7 +1417,10 @@ const TOOLS: ToolDef[] = [
           type: 'string',
           enum: ['draft', 'active', 'archived'],
         },
-        merge_schema: { type: 'array' },
+        merge_schema: {
+          type: 'array',
+          items: { type: 'object', additionalProperties: true },
+        },
       },
       required: ['id', 'version'],
       additionalProperties: false,
