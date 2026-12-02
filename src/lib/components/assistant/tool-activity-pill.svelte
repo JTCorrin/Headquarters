@@ -1,6 +1,11 @@
 <script lang="ts">
-	import { labelForTool } from '$lib/assistant/policy.js';
+	import {
+		extractMcpToolErrorMessage,
+		isMcpToolError,
+		labelForTool
+	} from '$lib/assistant/policy.js';
 	import CheckIcon from '@lucide/svelte/icons/check';
+	import ClockIcon from '@lucide/svelte/icons/clock';
 	import Loader2Icon from '@lucide/svelte/icons/loader-2';
 	import XCircleIcon from '@lucide/svelte/icons/x-circle';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
@@ -11,29 +16,71 @@
 		state: partState,
 		input,
 		output,
-		errorText
+		errorText,
+		approved,
+		isChatBusy = false,
+		isWaitingForMoreApprovals = false,
+		isFailedApproval = false
 	}: {
 		toolName: string;
 		state: string;
 		input?: unknown;
 		output?: unknown;
 		errorText?: string;
+		approved?: boolean;
+		isChatBusy?: boolean;
+		isWaitingForMoreApprovals?: boolean;
+		isFailedApproval?: boolean;
 	} = $props();
 
 	let expanded = $state(false);
 
 	const label = $derived(labelForTool(toolName));
+	const mcpErrorMessage = $derived(
+		partState === 'output-available' ? extractMcpToolErrorMessage(output) : null
+	);
+	const isMcpFailure = $derived(partState === 'output-available' && isMcpToolError(output));
+	const isDeclinedPending = $derived(partState === 'approval-responded' && approved === false);
+	const isQueuedApproval = $derived(
+		partState === 'approval-responded' && approved !== false && isWaitingForMoreApprovals
+	);
+	const isStalledApproval = $derived(
+		partState === 'approval-responded' &&
+			approved !== false &&
+			!isWaitingForMoreApprovals &&
+			(isFailedApproval || !isChatBusy)
+	);
 	const isRunning = $derived(
 		partState === 'input-streaming' ||
 			partState === 'input-available' ||
-			partState === 'approval-responded'
+			(partState === 'approval-responded' &&
+				approved !== false &&
+				!isWaitingForMoreApprovals &&
+				!isFailedApproval &&
+				isChatBusy)
 	);
-	const isError = $derived(partState === 'output-error' || partState === 'output-denied');
-	const isDone = $derived(partState === 'output-available');
+	const isError = $derived(
+		partState === 'output-error' ||
+			partState === 'output-denied' ||
+			isMcpFailure ||
+			isStalledApproval
+	);
+	const isDone = $derived(partState === 'output-available' && !isMcpFailure);
+
+	const displayErrorText = $derived(
+		errorText ??
+			mcpErrorMessage ??
+			(isStalledApproval
+				? 'This approved action did not run. Use “Retry actions” below to try again.'
+				: undefined)
+	);
 
 	const statusText = $derived.by(() => {
 		if (partState === 'output-denied') return 'Denied';
-		if (partState === 'output-error') return 'Failed';
+		if (isDeclinedPending) return isWaitingForMoreApprovals ? 'Declined · waiting…' : 'Declined';
+		if (isQueuedApproval) return 'Approved · waiting…';
+		if (isStalledApproval) return 'Not run';
+		if (partState === 'output-error' || isMcpFailure) return 'Failed';
 		if (isDone) return 'Done';
 		return 'Running…';
 	});
@@ -49,11 +96,17 @@
 				? 'border-destructive/30 bg-destructive/5 text-destructive'
 				: 'border-border/70 bg-muted/40 text-muted-foreground hover:bg-muted/80 hover:text-foreground'
 		)}
+		data-testid="tool-activity-pill"
+		data-tool-status={isError ? 'error' : isDone ? 'done' : isRunning ? 'running' : 'pending'}
 	>
 		{#if isRunning}
 			<Loader2Icon class="size-3 shrink-0 animate-spin" />
 		{:else if isError}
 			<XCircleIcon class="size-3 shrink-0" />
+		{:else if isDeclinedPending}
+			<XCircleIcon class="size-3 shrink-0 opacity-70" />
+		{:else if isQueuedApproval}
+			<ClockIcon class="size-3 shrink-0 opacity-70" />
 		{:else}
 			<CheckIcon class="size-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
 		{/if}
@@ -80,9 +133,12 @@
 						)}</pre>
 				</div>
 			{/if}
-			{#if errorText}
-				<p class="font-sans text-xs text-destructive">{errorText}</p>
-			{:else if output !== undefined}
+			{#if displayErrorText}
+				<p class="font-sans text-xs text-destructive" data-testid="tool-activity-error">
+					{displayErrorText}
+				</p>
+			{/if}
+			{#if output !== undefined && (!displayErrorText || isMcpFailure)}
 				<div>
 					<p
 						class="mb-1 font-sans text-[10px] font-medium tracking-wide text-muted-foreground uppercase"

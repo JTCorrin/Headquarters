@@ -2,7 +2,10 @@
 	import { SPEC_DATA_PART_TYPE, type ActionHandler } from '@json-render/core';
 	import { buildSpecFromParts, JsonUIProvider, Renderer, type DataPart } from '@json-render/svelte';
 	import { getToolOrDynamicToolName, isToolUIPart, type UIMessage } from 'ai';
+	import { Button } from '$lib/components/ui/button/index.js';
+	import CheckIcon from '@lucide/svelte/icons/check';
 	import SparklesIcon from '@lucide/svelte/icons/sparkles';
+	import XIcon from '@lucide/svelte/icons/x';
 	import MarkdownBlock from './markdown-block.svelte';
 	import ToolActivityPill from './tool-activity-pill.svelte';
 	import ToolApprovalCard from './tool-approval-card.svelte';
@@ -11,17 +14,25 @@
 	let {
 		message,
 		isStreaming = false,
+		isChatBusy = false,
+		hasFailedApproval = false,
 		actionHandlers,
 		onNavigate,
 		onApproveTool,
-		onDenyTool
+		onDenyTool,
+		onApproveAllTools,
+		onDenyAllTools
 	}: {
 		message: UIMessage;
 		isStreaming?: boolean;
+		isChatBusy?: boolean;
+		hasFailedApproval?: boolean;
 		actionHandlers: Record<string, ActionHandler>;
 		onNavigate: (href: string) => void;
 		onApproveTool: (approvalId: string) => void;
 		onDenyTool: (approvalId: string) => void;
+		onApproveAllTools?: (approvalIds: string[]) => void;
+		onDenyAllTools?: (approvalIds: string[]) => void;
 	} = $props();
 
 	const spec = $derived(buildSpecFromParts((message.parts ?? []) as unknown as DataPart[]));
@@ -53,10 +64,53 @@
 		if (rec.state !== 'approval-requested') return null;
 		const approval = rec.approval as Record<string, unknown> | undefined;
 		if (!approval || typeof approval.id !== 'string') return null;
+		const requestReason =
+			typeof approval.requestReason === 'string' && approval.requestReason.trim()
+				? approval.requestReason
+				: typeof approval.reason === 'string' && approval.reason.trim()
+					? approval.reason
+					: undefined;
 		return {
 			id: approval.id,
-			reason: typeof approval.reason === 'string' ? approval.reason : undefined
+			reason: requestReason
 		};
+	}
+
+	function approvalDecision(part: unknown): boolean | undefined {
+		if (!part || typeof part !== 'object') return undefined;
+		const approval = (part as Record<string, unknown>).approval as
+			Record<string, unknown> | undefined;
+		return typeof approval?.approved === 'boolean' ? approval.approved : undefined;
+	}
+
+	const pendingApprovalIds = $derived(
+		(message.parts ?? [])
+			.map((part) => (isToolUIPart(part) ? approvalInfo(part)?.id : null))
+			.filter((id): id is string => typeof id === 'string')
+	);
+
+	const firstPendingApprovalIndex = $derived(
+		(message.parts ?? []).findIndex((part) => isToolUIPart(part) && approvalInfo(part) !== null)
+	);
+
+	function approveAllPending() {
+		const ids = [...pendingApprovalIds];
+		if (ids.length === 0) return;
+		if (onApproveAllTools) {
+			onApproveAllTools(ids);
+		} else {
+			for (const id of ids) onApproveTool(id);
+		}
+	}
+
+	function denyAllPending() {
+		const ids = [...pendingApprovalIds];
+		if (ids.length === 0) return;
+		if (onDenyAllTools) {
+			onDenyAllTools(ids);
+		} else {
+			for (const id of ids) onDenyTool(id);
+		}
 	}
 </script>
 
@@ -97,10 +151,46 @@
 					{@const tName = getToolOrDynamicToolName(part)}
 					{@const pendingApproval = approvalInfo(part)}
 					{#if pendingApproval}
+						{#if pendingApprovalIds.length >= 2 && idx === firstPendingApprovalIndex}
+							<div
+								class="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs dark:border-amber-400/25 dark:bg-amber-400/10"
+								data-testid="tool-approval-batch-bar"
+							>
+								<span class="font-medium text-foreground">
+									{pendingApprovalIds.length} actions require your approval
+								</span>
+								<div class="flex items-center gap-1.5">
+									<Button
+										type="button"
+										size="sm"
+										disabled={isStreaming || isChatBusy}
+										onclick={approveAllPending}
+										class="h-7 rounded-full px-3 text-xs"
+										data-testid="tool-approval-approve-all"
+									>
+										<CheckIcon class="mr-1 size-3" />
+										Approve all
+									</Button>
+									<Button
+										type="button"
+										size="sm"
+										variant="outline"
+										disabled={isStreaming || isChatBusy}
+										onclick={denyAllPending}
+										class="h-7 rounded-full px-3 text-xs"
+										data-testid="tool-approval-deny-all"
+									>
+										<XIcon class="mr-1 size-3" />
+										Deny all
+									</Button>
+								</div>
+							</div>
+						{/if}
 						<ToolApprovalCard
 							toolName={tName}
 							input={'input' in part ? part.input : undefined}
 							reason={pendingApproval.reason}
+							busy={isStreaming || isChatBusy}
 							onApprove={() => onApproveTool(pendingApproval.id)}
 							onDeny={() => onDenyTool(pendingApproval.id)}
 						/>
@@ -114,6 +204,10 @@
 								errorText={'errorText' in part && typeof part.errorText === 'string'
 									? part.errorText
 									: undefined}
+								approved={approvalDecision(part)}
+								isChatBusy={isChatBusy || isStreaming}
+								isWaitingForMoreApprovals={pendingApprovalIds.length > 0}
+								isFailedApproval={hasFailedApproval}
 							/>
 						</div>
 					{/if}

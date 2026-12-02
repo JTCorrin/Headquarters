@@ -14,13 +14,14 @@
 	import type { ApiV1Client } from '$lib/api/v1/client.js';
 	import type { ApiAssistantThread } from '$lib/api/v1/types.js';
 	import { getAuthSession } from '$lib/auth/index.js';
-	import { isMutatingTool } from '$lib/assistant/policy.js';
+	import { isMcpToolError, isMutatingTool } from '$lib/assistant/policy.js';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import * as Popover from '$lib/components/ui/popover/index.js';
 	import { cn } from '$lib/utils.js';
 	import ArrowUpIcon from '@lucide/svelte/icons/arrow-up';
 	import HistoryIcon from '@lucide/svelte/icons/history';
 	import PlusIcon from '@lucide/svelte/icons/plus';
+	import RotateCwIcon from '@lucide/svelte/icons/rotate-cw';
 	import SparklesIcon from '@lucide/svelte/icons/sparkles';
 	import SquareIcon from '@lucide/svelte/icons/square';
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
@@ -215,7 +216,10 @@
 				if (!isToolUIPart(part)) return false;
 				const name = getToolOrDynamicToolName(part);
 				const partState = 'state' in part ? String(part.state) : '';
-				return isMutatingTool(name) && partState === 'output-available';
+				const partOutput = 'output' in part ? part.output : undefined;
+				return (
+					isMutatingTool(name) && partState === 'output-available' && !isMcpToolError(partOutput)
+				);
 			});
 			if (mutated) {
 				onDataMutated?.();
@@ -239,6 +243,21 @@
 
 	const isBusy = $derived(chat.status === 'submitted' || chat.status === 'streaming');
 	const isEmpty = $derived(chat.messages.length === 0);
+
+	const hasFailedApprovalSubmission = $derived.by(() => {
+		if (isBusy) return false;
+		const last = chat.messages[chat.messages.length - 1];
+		if (!last || last.role !== 'assistant') return false;
+		let hasResponded = false;
+		let hasPending = false;
+		for (const part of last.parts ?? []) {
+			if (!isToolUIPart(part)) continue;
+			const partState = 'state' in part ? String(part.state) : '';
+			if (partState === 'approval-responded') hasResponded = true;
+			if (partState === 'approval-requested') hasPending = true;
+		}
+		return hasResponded && !hasPending;
+	});
 
 	async function scrollToBottom() {
 		await tick();
@@ -391,6 +410,29 @@
 			approved: false,
 			reason: 'User declined this action.'
 		});
+	}
+
+	async function handleApproveAllTools(approvalIds: string[]) {
+		for (const approvalId of approvalIds) {
+			await chat.addToolApprovalResponse({ id: approvalId, approved: true });
+		}
+	}
+
+	async function handleDenyAllTools(approvalIds: string[]) {
+		for (const approvalId of approvalIds) {
+			await chat.addToolApprovalResponse({
+				id: approvalId,
+				approved: false,
+				reason: 'User declined this action.'
+			});
+		}
+	}
+
+	function retryPendingApprovals() {
+		if (isBusy) return;
+		chatErrorMessage = null;
+		providerNotConfigured = false;
+		void chat.sendMessage(undefined);
 	}
 
 	$effect(() => {
@@ -563,10 +605,14 @@
 							isStreaming={isBusy &&
 								idx === chat.messages.length - 1 &&
 								message.role === 'assistant'}
+							isChatBusy={isBusy}
+							hasFailedApproval={hasFailedApprovalSubmission && idx === chat.messages.length - 1}
 							{actionHandlers}
 							onNavigate={handleNavigate}
 							onApproveTool={handleApproveTool}
 							onDenyTool={handleDenyTool}
+							onApproveAllTools={(ids) => void handleApproveAllTools(ids)}
+							onDenyAllTools={(ids) => void handleDenyAllTools(ids)}
 						/>
 					{/each}
 
@@ -611,10 +657,45 @@
 				</div>
 			{:else if chatErrorMessage || chat.error}
 				<div
-					class="my-3 rounded-2xl border border-destructive/30 bg-destructive/8 px-4 py-3 text-xs text-destructive"
+					class="my-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-destructive/30 bg-destructive/8 px-4 py-3 text-xs text-destructive"
 					role="alert"
 				>
-					{chatErrorMessage ?? extractErrorInfo(chat.error).message}
+					<span class="min-w-0 flex-1">
+						{chatErrorMessage ?? extractErrorInfo(chat.error).message}
+					</span>
+					{#if hasFailedApprovalSubmission}
+						<Button
+							type="button"
+							size="sm"
+							variant="outline"
+							onclick={retryPendingApprovals}
+							class="h-7 shrink-0 gap-1.5 rounded-full border-destructive/40 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+							data-testid="assistant-retry-approvals"
+						>
+							<RotateCwIcon class="size-3" />
+							Retry actions
+						</Button>
+					{/if}
+				</div>
+			{:else if hasFailedApprovalSubmission}
+				<div
+					class="my-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/8 px-4 py-3 text-xs"
+					role="status"
+				>
+					<span class="min-w-0 flex-1 text-foreground">
+						Your approved actions did not finish running. Retry them or send a follow-up message to
+						continue.
+					</span>
+					<Button
+						type="button"
+						size="sm"
+						onclick={retryPendingApprovals}
+						class="h-7 shrink-0 gap-1.5 rounded-full text-xs"
+						data-testid="assistant-retry-approvals"
+					>
+						<RotateCwIcon class="size-3" />
+						Retry actions
+					</Button>
 				</div>
 			{/if}
 		</div>

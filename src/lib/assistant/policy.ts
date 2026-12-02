@@ -204,3 +204,66 @@ export function labelForTool(toolName: string): string {
 		toolName.replace(/_/g, ' ').replace(/\b\w/g, (char) => char.toUpperCase())
 	);
 }
+
+/**
+ * MCP tools return HTTP 200 JSON-RPC results with `{ isError: true }` on
+ * validation/conflict/permission failures so the MCP session stays alive.
+ * AI SDK surfaces those as `state: 'output-available'`, so UI and mutation
+ * hooks must inspect `isError` explicitly.
+ */
+export function isMcpToolError(output: unknown): boolean {
+	if (!output || typeof output !== 'object' || Array.isArray(output)) return false;
+	return (output as { isError?: unknown }).isError === true;
+}
+
+function formatErrorObject(errObj: unknown): string | null {
+	if (!errObj || typeof errObj !== 'object' || Array.isArray(errObj)) return null;
+	const rec = errObj as {
+		message?: unknown;
+		code?: unknown;
+		fields?: unknown;
+	};
+	const message = typeof rec.message === 'string' && rec.message.trim() ? rec.message.trim() : null;
+	const fields =
+		rec.fields && typeof rec.fields === 'object' && !Array.isArray(rec.fields)
+			? Object.entries(rec.fields as Record<string, unknown>)
+					.filter(([, val]) => typeof val === 'string' && val.trim().length > 0)
+					.map(([key, val]) => `${key}: ${String(val).trim()}`)
+			: [];
+	if (message && fields.length > 0) {
+		return `${message} (${fields.join('; ')})`;
+	}
+	if (message) return message;
+	if (fields.length > 0) return fields.join('; ');
+	return null;
+}
+
+export function extractMcpToolErrorMessage(output: unknown): string | null {
+	if (!isMcpToolError(output)) return null;
+	const rec = output as {
+		structuredContent?: { error?: unknown };
+		content?: Array<{ type?: unknown; text?: unknown }>;
+	};
+
+	const fromStructured = formatErrorObject(rec.structuredContent?.error);
+	if (fromStructured) return fromStructured;
+
+	if (Array.isArray(rec.content)) {
+		const textPart = rec.content.find(
+			(item) => item && item.type === 'text' && typeof item.text === 'string' && item.text.trim()
+		);
+		if (textPart && typeof textPart.text === 'string') {
+			const raw = textPart.text.trim();
+			try {
+				const parsed = JSON.parse(raw) as { error?: unknown; message?: unknown };
+				const fromJson = formatErrorObject(parsed?.error ?? parsed);
+				if (fromJson) return fromJson;
+			} catch {
+				// Non-JSON text error payload.
+			}
+			return raw.slice(0, 400);
+		}
+	}
+
+	return 'Action failed on the server.';
+}

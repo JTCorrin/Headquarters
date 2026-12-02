@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { assistantCatalog, buildAssistantCatalogPrompt } from './catalog.js';
 import {
 	approvalReasonForTool,
+	extractMcpToolErrorMessage,
+	isMcpToolError,
 	isMutatingTool,
 	labelForTool,
 	requiresToolApproval
@@ -80,5 +82,49 @@ describe('assistant catalog & policy', () => {
 		expect(labelForTool('send_invoice')).toBe('Email & send invoice');
 		expect(labelForTool('search_crm')).toBe('Search workspace');
 		expect(labelForTool('custom_future_tool')).toBe('Custom Future Tool');
+	});
+
+	it('detects MCP isError tool outputs and extracts structured validation details', () => {
+		expect(isMcpToolError(null)).toBe(false);
+		expect(isMcpToolError({ isError: false, content: [] })).toBe(false);
+		expect(extractMcpToolErrorMessage({ isError: false })).toBeNull();
+
+		const structuredFailure = {
+			isError: true,
+			structuredContent: {
+				error: {
+					code: 'VALIDATION_ERROR',
+					message: 'Payment validation failed',
+					fields: { vendor_id: 'Must be a UUID' }
+				}
+			},
+			content: [{ type: 'text', text: '{"error":{"message":"ignored"}}' }]
+		};
+		expect(isMcpToolError(structuredFailure)).toBe(true);
+		expect(extractMcpToolErrorMessage(structuredFailure)).toBe(
+			'Payment validation failed (vendor_id: Must be a UUID)'
+		);
+
+		const textJsonFailure = {
+			isError: true,
+			content: [
+				{
+					type: 'text',
+					text: JSON.stringify({
+						error: { code: 'CONFLICT', message: 'An identical request is already in progress' }
+					})
+				}
+			]
+		};
+		expect(extractMcpToolErrorMessage(textJsonFailure)).toBe(
+			'An identical request is already in progress'
+		);
+
+		expect(
+			extractMcpToolErrorMessage({
+				isError: true,
+				content: [{ type: 'text', text: 'Unexpected upstream failure' }]
+			})
+		).toBe('Unexpected upstream failure');
 	});
 });

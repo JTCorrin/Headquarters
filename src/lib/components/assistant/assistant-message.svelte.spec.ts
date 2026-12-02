@@ -126,4 +126,101 @@ describe('AssistantMessage', () => {
 		await page.getByTestId('tool-approval-deny').click();
 		expect(onDenyTool).toHaveBeenCalledWith('apr-123');
 	});
+
+	it('shows a batch approve/deny bar for multiple gated tools and reads requestReason', async () => {
+		const onApproveAllTools = vi.fn();
+		const onDenyAllTools = vi.fn();
+
+		const message: UIMessage = {
+			id: 'msg-3',
+			role: 'assistant',
+			parts: [
+				{
+					type: 'dynamic-tool',
+					toolName: 'create_payment',
+					toolCallId: 'call-1',
+					state: 'approval-requested',
+					input: { amount_cents: 1000, currency: 'GBP' },
+					approval: {
+						id: 'apr-1',
+						requestReason: 'Records payment #1 in your ledger.'
+					}
+				} as unknown as UIMessage['parts'][number],
+				{
+					type: 'dynamic-tool',
+					toolName: 'create_payment',
+					toolCallId: 'call-2',
+					state: 'approval-requested',
+					input: { amount_cents: 2500, currency: 'GBP' },
+					approval: {
+						id: 'apr-2',
+						requestReason: 'Records payment #2 in your ledger.'
+					}
+				} as unknown as UIMessage['parts'][number]
+			]
+		};
+
+		render(AssistantMessage, {
+			message,
+			actionHandlers: {},
+			onNavigate: vi.fn(),
+			onApproveTool: vi.fn(),
+			onDenyTool: vi.fn(),
+			onApproveAllTools,
+			onDenyAllTools
+		});
+
+		await expect.element(page.getByTestId('tool-approval-batch-bar')).toBeVisible();
+		await expect.element(page.getByText('2 actions require your approval')).toBeVisible();
+		await expect.element(page.getByText('Records payment #1 in your ledger.')).toBeVisible();
+
+		await page.getByTestId('tool-approval-approve-all').click();
+		expect(onApproveAllTools).toHaveBeenCalledWith(['apr-1', 'apr-2']);
+
+		await page.getByTestId('tool-approval-deny-all').click();
+		expect(onDenyAllTools).toHaveBeenCalledWith(['apr-1', 'apr-2']);
+	});
+
+	it('renders MCP isError tool outputs as Failed instead of Done', async () => {
+		const message: UIMessage = {
+			id: 'msg-4',
+			role: 'assistant',
+			parts: [
+				{
+					type: 'dynamic-tool',
+					toolName: 'create_payment',
+					toolCallId: 'call-err',
+					state: 'output-available',
+					input: { direction: 'inbound', amount_cents: 1000 },
+					output: {
+						isError: true,
+						structuredContent: {
+							error: {
+								code: 'VALIDATION_ERROR',
+								message: 'Payment validation failed',
+								fields: { client_id: 'Required for inbound payments' }
+							}
+						}
+					}
+				} as unknown as UIMessage['parts'][number]
+			]
+		};
+
+		render(AssistantMessage, {
+			message,
+			actionHandlers: {},
+			onNavigate: vi.fn(),
+			onApproveTool: vi.fn(),
+			onDenyTool: vi.fn()
+		});
+
+		const pill = page.getByTestId('tool-activity-pill');
+		await expect.element(pill).toHaveAttribute('data-tool-status', 'error');
+		await expect.element(page.getByText('Failed')).toBeVisible();
+
+		await pill.click();
+		await expect
+			.element(page.getByTestId('tool-activity-error'))
+			.toHaveTextContent('Payment validation failed (client_id: Required for inbound payments)');
+	});
 });
