@@ -1088,7 +1088,7 @@ const TOOLS: ToolDef[] = [
   {
     name: 'create_payment',
     description:
-      'Create a payment (POST /api/v1/payments). Optional allocations at create. Optional idempotency_key for safe retries.',
+      'Create a payment (POST /api/v1/payments). Inbound payments require client_id (omit vendor_id); outbound payments require vendor_id (omit client_id). amount_cents is integer minor units; occurred_on is YYYY-MM-DD. Optional allocations at create ([{ invoice_id, amount_cents }] or [{ bill_id, amount_cents }]). Omit idempotency_key or use a unique key per distinct payment.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -2827,7 +2827,41 @@ export async function callTool(
     }
     case 'create_payment': {
       assertCanAccessPayments(membership.role, 'POST')
-      const { idempotency_key: _ik, ...body } = args
+      const { idempotency_key: _ik, ...rawBody } = args
+      const body: Record<string, unknown> = {}
+      const omitWhenBlank = new Set([
+        'client_id',
+        'vendor_id',
+        'occurred_on',
+        'provider',
+        'reference',
+        'provider_payment_id',
+        'notes',
+      ])
+      for (const [key, value] of Object.entries(rawBody)) {
+        if (omitWhenBlank.has(key) && (value === null || (typeof value === 'string' && value.trim() === ''))) {
+          continue
+        }
+        if (key === 'allocations' && Array.isArray(value)) {
+          body.allocations = value.map((item) => {
+            if (!item || typeof item !== 'object' || Array.isArray(item)) return item
+            const rec = item as Record<string, unknown>
+            const cleaned: Record<string, unknown> = {}
+            for (const [ak, av] of Object.entries(rec)) {
+              if (
+                (ak === 'invoice_id' || ak === 'bill_id') &&
+                (av === null || (typeof av === 'string' && av.trim() === ''))
+              ) {
+                continue
+              }
+              cleaned[ak] = av
+            }
+            return cleaned
+          })
+          continue
+        }
+        body[key] = value
+      }
       const response = await handlePayments(
         syntheticRequest('POST', '/api/v1/payments', body, {
           'idempotency-key': resolveIdempotencyKey(args),

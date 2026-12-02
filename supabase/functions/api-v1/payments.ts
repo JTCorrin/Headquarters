@@ -121,9 +121,9 @@ function validateAllocations(value: unknown): AllocationInput[] {
     if ('invoice_id' in body && body.invoice_id != null) {
       if (typeof body.invoice_id !== 'string') {
         fields[`${prefix}.invoice_id`] = 'Must be a UUID'
-      } else {
+      } else if (body.invoice_id.trim() !== '') {
         try {
-          invoiceId = parseUuid(body.invoice_id, `${prefix}.invoice_id`)
+          invoiceId = parseUuid(body.invoice_id.trim(), `${prefix}.invoice_id`)
         } catch {
           fields[`${prefix}.invoice_id`] = 'Must be a UUID'
         }
@@ -132,9 +132,9 @@ function validateAllocations(value: unknown): AllocationInput[] {
     if ('bill_id' in body && body.bill_id != null) {
       if (typeof body.bill_id !== 'string') {
         fields[`${prefix}.bill_id`] = 'Must be a UUID'
-      } else {
+      } else if (body.bill_id.trim() !== '') {
         try {
-          billId = parseUuid(body.bill_id, `${prefix}.bill_id`)
+          billId = parseUuid(body.bill_id.trim(), `${prefix}.bill_id`)
         } catch {
           fields[`${prefix}.bill_id`] = 'Must be a UUID'
         }
@@ -200,9 +200,9 @@ export function validateCreateBody(
   if ('client_id' in body && body.client_id != null) {
     if (typeof body.client_id !== 'string') {
       fields.client_id = 'Must be a UUID'
-    } else {
+    } else if (body.client_id.trim() !== '') {
       try {
-        clientId = parseUuid(body.client_id, 'client_id')
+        clientId = parseUuid(body.client_id.trim(), 'client_id')
       } catch {
         fields.client_id = 'Must be a UUID'
       }
@@ -213,9 +213,9 @@ export function validateCreateBody(
   if ('vendor_id' in body && body.vendor_id != null) {
     if (typeof body.vendor_id !== 'string') {
       fields.vendor_id = 'Must be a UUID'
-    } else {
+    } else if (body.vendor_id.trim() !== '') {
       try {
-        vendorId = parseUuid(body.vendor_id, 'vendor_id')
+        vendorId = parseUuid(body.vendor_id.trim(), 'vendor_id')
       } catch {
         fields.vendor_id = 'Must be a UUID'
       }
@@ -246,12 +246,15 @@ export function validateCreateBody(
 
   let occurredOn: string | undefined
   if ('occurred_on' in body && body.occurred_on != null) {
-    if (
-      typeof body.occurred_on !== 'string' || !isValidDateOnly(body.occurred_on)
-    ) {
+    if (typeof body.occurred_on !== 'string') {
       fields.occurred_on = 'Must be a YYYY-MM-DD date'
-    } else {
-      occurredOn = body.occurred_on
+    } else if (body.occurred_on.trim() !== '') {
+      const trimmedDate = body.occurred_on.trim()
+      if (!isValidDateOnly(trimmedDate)) {
+        fields.occurred_on = 'Must be a YYYY-MM-DD date'
+      } else {
+        occurredOn = trimmedDate
+      }
     }
   }
 
@@ -269,13 +272,14 @@ export function validateCreateBody(
 
   let provider = 'manual'
   if ('provider' in body && body.provider != null) {
-    if (
-      typeof body.provider !== 'string' || body.provider.trim().length < 1 ||
-      body.provider.trim().length > 64
-    ) {
+    if (typeof body.provider !== 'string') {
       fields.provider = 'Must be a string between 1 and 64 characters'
-    } else {
-      provider = body.provider.trim()
+    } else if (body.provider.trim() !== '') {
+      if (body.provider.trim().length > 64) {
+        fields.provider = 'Must be a string between 1 and 64 characters'
+      } else {
+        provider = body.provider.trim()
+      }
     }
   }
 

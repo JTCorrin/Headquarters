@@ -2262,6 +2262,29 @@ Deno.test('payment create validation requires direction party and money fields',
       allocations: [{ invoice_id: invoiceId, amount_cents: 1200 }],
     },
   )
+  // Blank optional string fields (e.g. from AI tool calls) should be treated as omitted.
+  assertEquals(
+    validateCreateBody({
+      direction: 'inbound',
+      client_id: clientId,
+      vendor_id: '',
+      occurred_on: '  ',
+      provider: '',
+      amount_cents: 1200,
+      currency: 'gbp',
+      method: 'bank',
+      allocations: [{ invoice_id: invoiceId, bill_id: '', amount_cents: 1200 }],
+    }),
+    {
+      direction: 'inbound',
+      client_id: clientId,
+      amount_cents: 1200,
+      currency: 'GBP',
+      method: 'bank',
+      provider: 'manual',
+      allocations: [{ invoice_id: invoiceId, amount_cents: 1200 }],
+    },
+  )
   assertThrows(
     () =>
       validateCreateBody({
