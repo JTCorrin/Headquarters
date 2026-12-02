@@ -11,7 +11,11 @@ import {
 } from 'ai';
 import { env as publicEnv } from '$env/dynamic/public';
 import { buildAssistantCatalogPrompt } from '$lib/assistant/catalog.js';
-import { approvalReasonForTool, requiresToolApproval } from '$lib/assistant/policy.js';
+import {
+	approvalReasonForTool,
+	requiresAgentEmailApproval,
+	requiresToolApproval
+} from '$lib/assistant/policy.js';
 import {
 	AssistantConfigError,
 	createLanguageModel,
@@ -51,6 +55,8 @@ function buildSystemPrompt(ctx: {
 	role: string;
 	membershipId: string | null;
 	pageContext: string | null;
+	currentUserEmail?: string | null;
+	agentEmailAddress?: string | null;
 }): string {
 	const today = new Date().toISOString().slice(0, 10);
 	if (ctx.role === 'billing') {
@@ -65,14 +71,21 @@ function buildSystemPrompt(ctx: {
 			`- Default currency: ${ctx.currency}`,
 			`- Timezone: ${ctx.timezone}`,
 			`- User role: Accountant / Billing (read-only financial access)`,
+			...(ctx.currentUserEmail ? [`- Current user email: ${ctx.currentUserEmail}`] : []),
+			...(ctx.agentEmailAddress
+				? [
+						`- Agent email mailbox: ${ctx.agentEmailAddress} (active; can email reports to the signed-in user via \`send_agent_email\`)`
+					]
+				: []),
 			...(ctx.pageContext ? [`- Active page context: ${ctx.pageContext}`] : []),
 			``,
 			`Operating rules:`,
 			`1. Use the available read-only MCP tools to look up live financial facts before answering — never guess client/vendor names, invoice numbers, tax amounts, balances, or counts.`,
 			`2. When searching for a client, vendor, invoice, bill, or product by name/number, call \`search_crm\` first to resolve IDs quickly.`,
 			`3. You can inspect uploaded bill receipts/attachments via \`list_entity_documents\` (for \`bill\` entities) and financial timeline entries via \`list_org_timeline\` / \`list_entity_timeline\` (for \`invoice\` / \`bill\` entities).`,
-			`4. Never offer or suggest navigating to restricted CRM pages (/contacts, /leads, /quotes, /tasks, /meetings, /projects, /notes, /email, /campaigns, /playbooks, /org/config, /org/integrations).`,
-			`5. Keep prose sharp, accurate, and accountant-friendly. Let rendered UI tables, KPI cards, and charts carry dense financial breakdowns.`,
+			`4. If the user asks you to email them a summary or breakdown and the agent email mailbox is active, call \`send_agent_email\` addressed strictly to their own email (${ctx.currentUserEmail ?? 'their account email'}). Never attempt to email external recipients.`,
+			`5. Never offer or suggest navigating to restricted CRM pages (/contacts, /leads, /quotes, /tasks, /meetings, /projects, /notes, /email, /campaigns, /playbooks, /org/config, /org/integrations).`,
+			`6. Keep prose sharp, accurate, and accountant-friendly. Let rendered UI tables, KPI cards, and charts carry dense financial breakdowns.`,
 			``,
 			buildAssistantCatalogPrompt()
 		];
@@ -90,16 +103,25 @@ function buildSystemPrompt(ctx: {
 		`- Timezone: ${ctx.timezone}`,
 		`- User role: ${ctx.role}`,
 		...(ctx.membershipId ? [`- Current user membership_id: ${ctx.membershipId}`] : []),
+		...(ctx.currentUserEmail ? [`- Current user email: ${ctx.currentUserEmail}`] : []),
+		...(ctx.agentEmailAddress
+			? [
+					`- Agent email mailbox: ${ctx.agentEmailAddress} (active — use \`send_agent_email\` to email the user, colleagues, or external recipients from the agent mailbox)`
+				]
+			: [
+					`- Agent email mailbox: not configured yet (an Owner or Admin can connect one under Organisation → Integrations → Agent email)`
+				]),
 		...(ctx.pageContext ? [`- Active page context: ${ctx.pageContext}`] : []),
 		``,
 		`Operating rules:`,
 		`1. Use the MCP tools to look up live facts before answering — never guess client names, balances, IDs, or counts.`,
 		`2. When searching for a person, company, invoice, project, or document by name/keyword, call \`search_crm\` first to resolve IDs quickly.`,
-		`3. When creating tasks assigned to the user ("remind me…", "add a task for me…"), use the current user membership_id above (or call \`list_org_members\` to find teammates).`,
-		`4. For updates (PATCH) or lifecycle actions that require \`version\`, read the record first with \`get_*\` or \`search_crm\` so you pass the exact integer \`version\`.`,
-		`5. Do not batch dependent mutations in the same step when one action needs an ID or updated \`version\` returned by an earlier action (for example, create a payment first or pass \`allocations\` directly on \`create_payment\`), and omit unused optional fields instead of passing empty strings.`,
-		`6. When a tool call requires user approval and is denied, acknowledge it cleanly and do NOT retry unless asked.`,
-		`7. Keep prose sharp, executive, and action-oriented. Let rendered UI components carry dense data.`,
+		`3. When creating tasks assigned to the user ("remind me…", "add a task for me…"), use the current user membership_id above (or call \`list_org_members\` to find teammates and their emails).`,
+		`4. When asked to email the user themselves or a colleague (e.g. "email me this summary", "email Sarah about the overdue invoices"), call \`send_agent_email\` (resolving colleague emails via \`list_org_members\`). Use \`compose_entity_email\` only when explicitly sending from the user's personal connected mailbox tied to a CRM contact/lead/client.`,
+		`5. For updates (PATCH) or lifecycle actions that require \`version\`, read the record first with \`get_*\` or \`search_crm\` so you pass the exact integer \`version\`.`,
+		`6. Do not batch dependent mutations in the same step when one action needs an ID or updated \`version\` returned by an earlier action (for example, create a payment first or pass \`allocations\` directly on \`create_payment\`), and omit unused optional fields instead of passing empty strings.`,
+		`7. When a tool call requires user approval and is denied, acknowledge it cleanly and do NOT retry unless asked.`,
+		`8. Keep prose sharp, executive, and action-oriented. Let rendered UI components carry dense data.`,
 		``,
 		buildAssistantCatalogPrompt()
 	];
@@ -316,6 +338,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		const modelMessages = await convertToModelMessages(sanitizedMessages, { tools });
 
 		const effectiveRole = aiTransport.verifiedRole ?? role;
+		const internalMemberEmails = aiTransport.internalMemberEmails ?? [];
 		const result = streamText({
 			model,
 			system: buildSystemPrompt({
@@ -324,12 +347,25 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 				timezone,
 				role: effectiveRole,
 				membershipId,
-				pageContext
+				pageContext,
+				currentUserEmail: aiTransport.currentUserEmail ?? null,
+				agentEmailAddress: aiTransport.agentEmailConfigured
+					? (aiTransport.agentEmailAddress ?? null)
+					: null
 			}),
 			messages: modelMessages,
 			tools,
 			toolCallConcurrency: 1,
 			toolApproval: ({ toolCall }) => {
+				if (toolCall.toolName === 'send_agent_email') {
+					if (requiresAgentEmailApproval(toolCall.input, internalMemberEmails)) {
+						return {
+							type: 'user-approval',
+							reason: approvalReasonForTool('send_agent_email')
+						};
+					}
+					return undefined;
+				}
 				if (requiresToolApproval(toolCall.toolName)) {
 					return {
 						type: 'user-approval',

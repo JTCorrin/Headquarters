@@ -52,6 +52,46 @@ export function requiresToolApproval(toolName: string): boolean {
 	return APPROVAL_REQUIRED_TOOLS.has(toolName);
 }
 
+/**
+ * Dynamic approval policy for `send_agent_email`:
+ * - Auto-sends when every `to` and `cc` address belongs to an active member of
+ *   the current organisation (colleagues or the signed-in user themselves).
+ * - Requires inline user approval whenever any recipient is external (or if
+ *   recipients cannot be verified).
+ */
+export function requiresAgentEmailApproval(
+	input: unknown,
+	internalMemberEmails: Iterable<string>
+): boolean {
+	if (!input || typeof input !== 'object' || Array.isArray(input)) return true;
+	const internal = new Set<string>();
+	for (const email of internalMemberEmails) {
+		const cleaned = email.trim().toLowerCase();
+		if (cleaned) internal.add(cleaned);
+	}
+	if (internal.size === 0) return true;
+
+	const rec = input as { to?: unknown; cc?: unknown };
+	const collect = (raw: unknown): string[] | null => {
+		if (raw == null) return [];
+		const list = Array.isArray(raw) ? raw : typeof raw === 'string' ? [raw] : null;
+		if (!list) return null;
+		const out: string[] = [];
+		for (const item of list) {
+			if (typeof item !== 'string') return null;
+			const cleaned = item.trim().toLowerCase();
+			if (cleaned) out.push(cleaned);
+		}
+		return out;
+	};
+
+	const to = collect(rec.to);
+	const cc = collect(rec.cc);
+	if (!to || !cc || to.length === 0) return true;
+
+	return [...to, ...cc].some((addr) => !internal.has(addr));
+}
+
 export function isMutatingTool(toolName: string): boolean {
 	return MUTATING_PREFIXES.some((prefix) => toolName.startsWith(prefix));
 }
@@ -78,6 +118,8 @@ export function approvalReasonForTool(toolName: string): string {
 			return 'Sends a live email from your connected mailbox.';
 		case 'reply_email':
 			return 'Sends a live email reply from your connected mailbox.';
+		case 'send_agent_email':
+			return 'Sends an email to external recipient(s) from your Headquarters agent mailbox.';
 		case 'launch_campaign':
 			return 'Freezes recipients and starts sending campaign emails.';
 		case 'cancel_campaign':
@@ -177,6 +219,7 @@ const TOOL_LABELS: Record<string, string> = {
 	list_entity_emails: 'List entity emails',
 	compose_entity_email: 'Send email',
 	reply_email: 'Send email reply',
+	send_agent_email: 'Send agent email',
 	list_email_templates: 'List email templates',
 	get_email_template: 'Get email template',
 	create_email_template: 'Create email template',

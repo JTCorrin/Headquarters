@@ -1,5 +1,10 @@
-import type { SupabaseClient } from '@supabase/supabase-js'
+import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '../_shared/database.ts'
+import {
+  formatAgentFromHeader,
+  readOrgAgentEmailCredentials,
+} from '../_shared/org-agent-email-credentials.ts'
+import { generateOutboundMessageId, sendSmtpMail, SmtpSendError } from '../_shared/smtp-outbound.ts'
 import { handleBills } from './bills.ts'
 import { handleDashboardSummary } from './dashboard.ts'
 import { handleDocuments } from './documents.ts'
@@ -42,6 +47,7 @@ const USER_ONLY_TOOLS = new Set([
   'list_my_emails',
   'compose_entity_email',
   'reply_email',
+  'send_agent_email',
   'list_notifications',
 ])
 
@@ -69,6 +75,7 @@ const BILLING_ALLOWED_TOOLS = new Set([
   'list_entity_documents',
   'list_org_timeline',
   'list_entity_timeline',
+  'send_agent_email',
 ])
 
 const WRITE_TOOL_PREFIXES = [
@@ -107,7 +114,7 @@ export function filterToolsForAuth<T extends { name: string }>(
     if (auth.membership.role === 'billing' && !BILLING_ALLOWED_TOOLS.has(t.name)) {
       return false
     }
-    if (auth.membership.role === 'readonly' && isWriteMcpTool(t.name)) {
+    if (auth.membership.role === 'readonly' && isWriteMcpTool(t.name) && t.name !== 'send_agent_email') {
       return false
     }
     return true
@@ -524,6 +531,34 @@ export const EXTENDED_TOOLS: McpToolDef[] = [
     },
   },
   {
+    name: 'send_agent_email',
+    description:
+      'Send an email from the organisation’s Headquarters AI Agent mailbox to colleagues, the signed-in user, or external recipients. Requires Agent Email to be configured under Organisation → Integrations. Billing and readonly roles may only email themselves.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        to: {
+          type: 'array',
+          items: { type: 'string' },
+          minItems: 1,
+          maxItems: 10,
+          description: 'Recipient email address(es).',
+        },
+        cc: {
+          type: 'array',
+          items: { type: 'string' },
+          maxItems: 10,
+          description: 'Optional CC email address(es).',
+        },
+        subject: { type: 'string', minLength: 1, maxLength: 300 },
+        body_text: { type: 'string', minLength: 1, maxLength: 20000 },
+        reply_to: { type: 'string', description: 'Optional Reply-To email address.' },
+      },
+      required: ['to', 'subject', 'body_text'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'list_entity_documents',
     description: 'List documents attached to a contact, lead, client, quote, invoice, bill, or project.',
     inputSchema: {
@@ -888,6 +923,12 @@ export async function callExtendedTool(
     }
 
     case 'list_org_members': {
+      const { data: directory, error: dirError } = await db.rpc('list_org_member_directory', {
+        p_org_id: orgId,
+      })
+      if (!dirError && Array.isArray(directory)) {
+        return toolSuccess({ data: directory })
+      }
       const response = await handleOrgMembers(
         syntheticRequest('GET', '/api/v1/me/org-members'),
         db,
@@ -1303,6 +1344,158 @@ export async function callExtendedTool(
         requestId,
       )
       return await toolResultFromHttp(response)
+    }
+
+    case 'send_agent_email': {
+      if (auth.actorType === 'api_key') {
+        throw new ApiError(403, 'FORBIDDEN', 'Autonomous runs cannot invoke send_agent_email directly')
+      }
+      const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+      const parseEmailList = (raw: unknown, field: string, required: boolean): string[] => {
+        if (raw == null) {
+          if (required) throw new ApiError(422, 'VALIDATION_ERROR', `${field} is required`, { [field]: 'Required' })
+          return []
+        }
+        const arr = Array.isArray(raw) ? raw : typeof raw === 'string' ? [raw] : null
+        if (!arr) {
+          throw new ApiError(422, 'VALIDATION_ERROR', `${field} must be an array of emails`, { [field]: 'Must be an array' })
+        }
+        const out: string[] = []
+        const seen = new Set<string>()
+        for (const item of arr) {
+          if (typeof item !== 'string') continue
+          const cleaned = item.trim().toLowerCase()
+          if (!cleaned) continue
+          if (!emailRe.test(cleaned) || cleaned.length > 320) {
+            throw new ApiError(422, 'VALIDATION_ERROR', `Invalid email in ${field}: ${cleaned}`, {
+              [field]: `"${cleaned}" is not a valid email address`,
+            })
+          }
+          if (seen.has(cleaned)) continue
+          seen.add(cleaned)
+          out.push(cleaned)
+        }
+        if (required && out.length === 0) {
+          throw new ApiError(422, 'VALIDATION_ERROR', `${field} must include at least one recipient`, {
+            [field]: 'At least one email address is required',
+          })
+        }
+        if (out.length > 10) {
+          throw new ApiError(422, 'VALIDATION_ERROR', `${field} supports at most 10 recipients`, {
+            [field]: 'Maximum 10 recipients',
+          })
+        }
+        return out
+      }
+
+      const to = parseEmailList(args.to, 'to', true)
+      const cc = parseEmailList(args.cc, 'cc', false)
+      const subject = requireString(args, 'subject').slice(0, 300)
+      const bodyText = requireString(args, 'body_text').slice(0, 20000)
+      let replyTo: string | null = null
+      if (typeof args.reply_to === 'string' && args.reply_to.trim()) {
+        const cleaned = args.reply_to.trim().toLowerCase()
+        if (!emailRe.test(cleaned) || cleaned.length > 320) {
+          throw new ApiError(422, 'VALIDATION_ERROR', 'reply_to must be a valid email address', {
+            reply_to: 'Must be a valid email address',
+          })
+        }
+        replyTo = cleaned
+      }
+
+      if (role === 'billing' || role === 'readonly') {
+        const { data: dir } = await db.rpc('list_org_member_directory', { p_org_id: orgId })
+        const rows = Array.isArray(dir) ? (dir as Array<Record<string, unknown>>) : []
+        const selfRow = rows.find((r) => r.user_id === auth.userId)
+        const selfEmail = typeof selfRow?.email === 'string' ? selfRow.email.trim().toLowerCase() : ''
+        const allRecipients = [...to, ...cc]
+        if (!selfEmail || allRecipients.some((addr) => addr !== selfEmail)) {
+          throw new ApiError(
+            403,
+            'FORBIDDEN',
+            'Your role may only use send_agent_email to email yourself',
+          )
+        }
+      }
+
+      const url = Deno.env.get('SUPABASE_URL')
+      const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
+      if (!url || !serviceKey) {
+        throw new ApiError(500, 'INTERNAL_ERROR', 'Service credentials are unavailable')
+      }
+      const service = createClient<Database>(url, serviceKey, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      })
+
+      const creds = await readOrgAgentEmailCredentials(service, orgId)
+      if (!creds || creds.status !== 'active' || !creds.smtp_password) {
+        throw new ApiError(
+          409,
+          'CONFLICT',
+          'Headquarters Agent Email is not configured or active. Ask an Owner or Admin to configure it under Organisation → Integrations → Agent email.',
+        )
+      }
+
+      const messageId = generateOutboundMessageId(creds.email_address)
+      try {
+        await sendSmtpMail({
+          host: creds.smtp_host,
+          port: creds.smtp_port,
+          security: creds.smtp_security,
+          auth: {
+            type: 'password',
+            username: creds.smtp_username,
+            password: creds.smtp_password,
+          },
+          from: formatAgentFromHeader(creds),
+          to,
+          cc,
+          replyTo: replyTo ?? creds.reply_to ?? creds.email_address,
+          subject,
+          bodyText,
+          messageId,
+        })
+      } catch (err) {
+        const detail = err instanceof SmtpSendError ? err.message : 'SMTP delivery failed'
+        await service.from('org_agent_email_runs').insert({
+          org_id: orgId,
+          account_id: creds.id,
+          direction: 'outbound',
+          sender_email: creds.email_address,
+          recipient_emails: [...to, ...cc],
+          matched_membership_id: auth.membership.id,
+          matched_role: role,
+          subject,
+          status: 'failed',
+          error_message: detail.slice(0, 500),
+          completed_at: new Date().toISOString(),
+        })
+        throw new ApiError(502, 'UPSTREAM_ERROR', `Failed to send agent email: ${detail}`)
+      }
+
+      await service.from('org_agent_email_runs').insert({
+        org_id: orgId,
+        account_id: creds.id,
+        direction: 'outbound',
+        outbound_message_id: messageId,
+        sender_email: creds.email_address,
+        recipient_emails: [...to, ...cc],
+        matched_membership_id: auth.membership.id,
+        matched_role: role,
+        subject,
+        status: 'sent',
+        tool_calls_used: ['send_agent_email'],
+        completed_at: new Date().toISOString(),
+      })
+
+      return toolSuccess({
+        sent: true,
+        from: creds.email_address,
+        to,
+        ...(cc.length > 0 ? { cc } : {}),
+        subject,
+        message_id: messageId,
+      })
     }
 
     case 'list_entity_documents': {

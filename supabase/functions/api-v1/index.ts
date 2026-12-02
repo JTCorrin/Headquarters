@@ -334,6 +334,7 @@ async function routeOrgScoped(
       orgId,
       membership.role,
       requestId,
+      userId,
     )
   }
 
@@ -347,6 +348,7 @@ async function routeOrgScoped(
       orgId,
       membership.role,
       requestId,
+      userId,
     )
   }
 

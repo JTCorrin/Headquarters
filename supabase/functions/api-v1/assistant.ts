@@ -43,6 +43,62 @@ function normalizeTitle(raw: unknown): string {
   return trimmed.slice(0, 200)
 }
 
+async function loadAssistantEmailContext(
+  db: DatabaseClient,
+  orgId: string,
+  userId: string | null,
+): Promise<{
+  agent_email_configured: boolean
+  agent_email_address: string | null
+  current_user_email: string | null
+  internal_member_emails: string[]
+}> {
+  let agentEmailConfigured = false
+  let agentEmailAddress: string | null = null
+  let currentUserEmail: string | null = null
+  const internalEmails: string[] = []
+
+  try {
+    const { data: acct } = await db.rpc('get_org_agent_email_account', { p_org_id: orgId })
+    if (acct && typeof acct === 'object' && !Array.isArray(acct)) {
+      const rec = acct as Record<string, unknown>
+      if (rec.status === 'active' && rec.smtp_credentials_configured === true) {
+        agentEmailConfigured = true
+        agentEmailAddress = typeof rec.email_address === 'string' ? rec.email_address : null
+      }
+    }
+  } catch {
+    // Migration may not be applied yet; degrade gracefully.
+  }
+
+  try {
+    const { data: dir } = await db.rpc('list_org_member_directory', { p_org_id: orgId })
+    if (Array.isArray(dir)) {
+      const seen = new Set<string>()
+      for (const row of dir as Array<Record<string, unknown>>) {
+        const email = typeof row.email === 'string' ? row.email.trim().toLowerCase() : ''
+        if (!email) continue
+        if (!seen.has(email)) {
+          seen.add(email)
+          internalEmails.push(email)
+        }
+        if (userId && row.user_id === userId) {
+          currentUserEmail = email
+        }
+      }
+    }
+  } catch {
+    // Degrade gracefully.
+  }
+
+  return {
+    agent_email_configured: agentEmailConfigured,
+    agent_email_address: agentEmailAddress,
+    current_user_email: currentUserEmail,
+    internal_member_emails: internalEmails,
+  }
+}
+
 /**
  * Server-to-server credential broker used ONLY by the SvelteKit Node assistant
  * endpoint to resolve the active org's AI provider + Vault API key without ever
@@ -54,6 +110,7 @@ export async function handleInternalAiCredentials(
   orgId: string,
   role: MembershipRole,
   requestId: string,
+  userId: string | null = null,
 ): Promise<Response> {
   if (req.method !== 'POST') {
     throw new ApiError(405, 'METHOD_NOT_ALLOWED', 'Method not allowed')
@@ -81,6 +138,7 @@ export async function handleInternalAiCredentials(
   }
 
   const model = active.selectedModel?.trim() || DEFAULT_MODELS[active.provider]
+  const emailCtx = await loadAssistantEmailContext(db, orgId, userId)
   return jsonResponse(
     {
       data: {
@@ -88,6 +146,7 @@ export async function handleInternalAiCredentials(
         model,
         api_key: apiKey.trim(),
         role,
+        ...emailCtx,
       },
     },
     200,
@@ -106,12 +165,14 @@ export async function handleAssistantProvider(
   orgId: string,
   role: MembershipRole,
   requestId: string,
+  userId: string | null = null,
 ): Promise<Response> {
   if (req.method !== 'GET') {
     throw new ApiError(405, 'METHOD_NOT_ALLOWED', 'Method not allowed')
   }
   const active = await resolveActiveAiProvider(db, orgId)
   const model = active.selectedModel?.trim() || DEFAULT_MODELS[active.provider]
+  const emailCtx = await loadAssistantEmailContext(db, orgId, userId)
   return jsonResponse(
     {
       data: {
@@ -119,6 +180,7 @@ export async function handleAssistantProvider(
         model,
         role,
         stub_mode: isAiCompletionStubMode(),
+        ...emailCtx,
       },
     },
     200,

@@ -16,6 +16,10 @@ export type ResolvedAiTransport =
 			model: string;
 			apiKey: string;
 			verifiedRole?: string;
+			agentEmailConfigured?: boolean;
+			agentEmailAddress?: string | null;
+			currentUserEmail?: string | null;
+			internalMemberEmails?: string[];
 	  }
 	| {
 			mode: 'proxy';
@@ -28,6 +32,10 @@ export type ResolvedAiTransport =
 			fetchImpl: typeof fetch;
 			stubMode: boolean;
 			verifiedRole?: string;
+			agentEmailConfigured?: boolean;
+			agentEmailAddress?: string | null;
+			currentUserEmail?: string | null;
+			internalMemberEmails?: string[];
 	  };
 
 const DEFAULT_MODELS: Record<AssistantAiProvider, string> = {
@@ -124,7 +132,16 @@ export async function resolveOrgAiTransport(input: {
 
 		if (response.ok) {
 			const payload = (await response.json()) as {
-				data?: { provider?: string; model?: string; api_key?: string; role?: string };
+				data?: {
+					provider?: string;
+					model?: string;
+					api_key?: string;
+					role?: string;
+					agent_email_configured?: boolean;
+					agent_email_address?: string | null;
+					current_user_email?: string | null;
+					internal_member_emails?: string[];
+				};
 			};
 			const provider = payload.data?.provider;
 			const apiKey = payload.data?.api_key?.trim();
@@ -132,13 +149,28 @@ export async function resolveOrgAiTransport(input: {
 				typeof payload.data?.role === 'string' && payload.data.role.trim()
 					? payload.data.role.trim()
 					: undefined;
+			const internalMemberEmails = Array.isArray(payload.data?.internal_member_emails)
+				? payload.data.internal_member_emails.filter(
+						(e): e is string => typeof e === 'string' && e.trim().length > 0
+					)
+				: undefined;
 			if (isSupportedProvider(provider) && apiKey) {
 				return {
 					mode: 'direct',
 					provider,
 					model: payload.data?.model?.trim() || DEFAULT_MODELS[provider],
 					apiKey,
-					...(verifiedRole ? { verifiedRole } : {})
+					...(verifiedRole ? { verifiedRole } : {}),
+					...(payload.data?.agent_email_configured !== undefined
+						? { agentEmailConfigured: payload.data.agent_email_configured === true }
+						: {}),
+					...(payload.data?.agent_email_address !== undefined
+						? { agentEmailAddress: payload.data.agent_email_address }
+						: {}),
+					...(payload.data?.current_user_email !== undefined
+						? { currentUserEmail: payload.data.current_user_email }
+						: {}),
+					...(internalMemberEmails ? { internalMemberEmails } : {})
 				};
 			}
 		}
@@ -160,13 +192,27 @@ export async function resolveOrgAiTransport(input: {
 
 	if (providerResponse.ok) {
 		const payload = (await providerResponse.json()) as {
-			data?: { provider?: string; model?: string; role?: string; stub_mode?: boolean };
+			data?: {
+				provider?: string;
+				model?: string;
+				role?: string;
+				stub_mode?: boolean;
+				agent_email_configured?: boolean;
+				agent_email_address?: string | null;
+				current_user_email?: string | null;
+				internal_member_emails?: string[];
+			};
 		};
 		const provider = payload.data?.provider;
 		const verifiedRole =
 			typeof payload.data?.role === 'string' && payload.data.role.trim()
 				? payload.data.role.trim()
 				: undefined;
+		const internalMemberEmails = Array.isArray(payload.data?.internal_member_emails)
+			? payload.data.internal_member_emails.filter(
+					(e): e is string => typeof e === 'string' && e.trim().length > 0
+				)
+			: undefined;
 		if (isSupportedProvider(provider)) {
 			return {
 				mode: 'proxy',
@@ -178,7 +224,17 @@ export async function resolveOrgAiTransport(input: {
 				anonKey,
 				fetchImpl: input.fetchImpl,
 				stubMode: payload.data?.stub_mode === true,
-				...(verifiedRole ? { verifiedRole } : {})
+				...(verifiedRole ? { verifiedRole } : {}),
+				...(payload.data?.agent_email_configured !== undefined
+					? { agentEmailConfigured: payload.data.agent_email_configured === true }
+					: {}),
+				...(payload.data?.agent_email_address !== undefined
+					? { agentEmailAddress: payload.data.agent_email_address }
+					: {}),
+				...(payload.data?.current_user_email !== undefined
+					? { currentUserEmail: payload.data.current_user_email }
+					: {}),
+				...(internalMemberEmails ? { internalMemberEmails } : {})
 			};
 		}
 	}
