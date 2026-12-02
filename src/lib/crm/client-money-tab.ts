@@ -100,10 +100,14 @@ export function mergeClientMoneyItems(
 export async function loadClientMoneyItems(
 	api: ApiV1Client,
 	clientId: string,
-	signal?: AbortSignal
+	signal?: AbortSignal,
+	options?: { includeQuotes?: boolean }
 ): Promise<MoneySummaryItem[]> {
+	const includeQuotes = options?.includeQuotes !== false;
 	const [quotesResult, invoicesResult, paymentsResult] = await Promise.allSettled([
-		api.quotes.list({ client_id: clientId, limit: 50 }, signal),
+		includeQuotes
+			? api.quotes.list({ client_id: clientId, limit: 50 }, signal)
+			: Promise.resolve({ data: [] as ApiQuote[] }),
 		api.invoices.list({ client_id: clientId, limit: 50 }, signal),
 		api.payments.list({ client_id: clientId, direction: 'inbound', limit: 50 }, signal)
 	]);

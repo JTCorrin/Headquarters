@@ -5,6 +5,7 @@
 	import { Input } from '$lib/components/ui/input/index.js';
 	import { Label } from '$lib/components/ui/label/index.js';
 	import { MAILBOX_OUTBOUND_REQUIRED_MESSAGE } from '$lib/org/mailbox-outbound.js';
+	import { roleDescription, roleLabel } from '$lib/schemas/organisation.js';
 	import StatusBadge from './status-badge.svelte';
 
 	export interface TeamInvitationsProps {
@@ -45,11 +46,6 @@
 			? (['admin', 'member', 'billing', 'readonly'] as const)
 			: (['member', 'billing', 'readonly'] as const)
 	);
-
-	function roleLabel(value: ApiOrganisationAccessRole): string {
-		if (value === 'readonly') return 'Read-only';
-		return value.charAt(0).toUpperCase() + value.slice(1);
-	}
 
 	function formatExpiry(value: string): string {
 		const date = new Date(value);
@@ -129,7 +125,7 @@
 	{/if}
 
 	<form
-		class="grid gap-4 sm:grid-cols-[minmax(0,1fr)_10rem_auto]"
+		class="grid gap-4 sm:grid-cols-[minmax(0,1fr)_13rem_auto]"
 		onsubmit={submitInvite}
 		novalidate
 	>
@@ -173,6 +169,11 @@
 			</Button>
 		</div>
 	</form>
+
+	<p class="text-xs text-muted-foreground" data-testid="team-invite-role-description">
+		<span class="font-medium text-foreground">{roleLabel(role)}:</span>
+		{roleDescription(role)}
+	</p>
 
 	{#if localError || errorMessage}
 		<p class="text-sm text-destructive" role="alert" data-testid="team-invite-error">

@@ -37,6 +37,7 @@
 				'in progress',
 				'archived',
 				'billing',
+				'accountant / billing',
 				'received',
 				'scheduled',
 				'part paid',

@@ -169,30 +169,36 @@
 				session.setMemberships(membershipRows.map(toOrgMembershipSummary));
 			}
 
+			const currentRole = (roleFromMemberships(session.memberships, session.selectedOrgId) ??
+				'member') as MembershipRole;
+			const isBilling = currentRole === 'billing';
+
 			const [listed, clients, contacts] = await Promise.all([
 				api.invoices.list({ limit: 50 }),
 				api.clients.list({ limit: 100 }),
-				api.contacts.list({ limit: 100 })
+				isBilling ? Promise.resolve({ data: [] }) : api.contacts.list({ limit: 100 })
 			]);
 			if (isStale(epoch)) return;
 
 			const acceptedQuotes: InvoiceQuoteOption[] = [];
-			let quoteCursor: string | undefined;
-			do {
-				const page = await api.quotes.list({
-					status: 'accepted',
-					limit: 50,
-					cursor: quoteCursor
-				});
-				if (isStale(epoch)) return;
-				acceptedQuotes.push(
-					...page.data.map((q) => ({
-						id: q.id,
-						label: `${q.number} · ${q.title}`
-					}))
-				);
-				quoteCursor = page.meta?.next_cursor ?? undefined;
-			} while (quoteCursor);
+			if (!isBilling) {
+				let quoteCursor: string | undefined;
+				do {
+					const page = await api.quotes.list({
+						status: 'accepted',
+						limit: 50,
+						cursor: quoteCursor
+					});
+					if (isStale(epoch)) return;
+					acceptedQuotes.push(
+						...page.data.map((q) => ({
+							id: q.id,
+							label: `${q.number} · ${q.title}`
+						}))
+					);
+					quoteCursor = page.meta?.next_cursor ?? undefined;
+				} while (quoteCursor);
+			}
 
 			rows = listed.data.map(toInvoiceListItem);
 			clientOptions = clients.data.map((c) => ({ id: c.id, name: c.name }));

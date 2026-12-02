@@ -529,11 +529,18 @@
 						<SparklesIcon class="size-5" />
 					</div>
 					<h1 class="text-xl font-semibold tracking-tight sm:text-2xl">
-						What can I handle for {orgName}?
+						{role === 'billing'
+							? `Accounting assistant for ${orgName}`
+							: `What can I handle for ${orgName}?`}
 					</h1>
 					<p class="mt-1.5 max-w-lg text-sm text-muted-foreground">
-						Ask for reports, charts, client summaries, or tell me to create invoices, log payments,
-						manage tasks, and send follow-ups.
+						{#if role === 'billing'}
+							Ask for financial reports, VAT/tax breakdowns, invoice &amp; bill reconciliations,
+							receipt checks, and cashflow charts. Your conversations are private to you.
+						{:else}
+							Ask for reports, charts, client summaries, or tell me to create invoices, log
+							payments, manage tasks, and send follow-ups.
+						{/if}
 					</p>
 
 					<div class="mt-6 flex max-w-2xl flex-wrap justify-center gap-2">
@@ -586,12 +593,21 @@
 						<div>
 							<p class="font-medium">Connect an AI provider to start chatting</p>
 							<p class="text-xs text-muted-foreground">
-								Add an OpenAI, Anthropic, Google, or OpenRouter key under Organisation →
-								Integrations.
+								{#if role === 'owner'}
+									Add an OpenAI, Anthropic, Google, or OpenRouter key under Organisation →
+									Integrations.
+								{:else}
+									Ask an organisation Owner to connect an AI provider under Organisation →
+									Integrations.
+								{/if}
 							</p>
 						</div>
 					</div>
-					<Button size="sm" href="/org/integrations" class="rounded-full">Open Integrations</Button>
+					{#if role === 'owner'}
+						<Button size="sm" href="/org/integrations" class="rounded-full">
+							Open Integrations
+						</Button>
+					{/if}
 				</div>
 			{:else if chatErrorMessage || chat.error}
 				<div
@@ -649,7 +665,11 @@
 			{/if}
 		</form>
 		<p class="mx-auto mt-1.5 max-w-4xl text-center text-[11px] text-muted-foreground">
-			Connected to Headquarters MCP · Sensitive actions always ask for approval first
+			{#if role === 'billing'}
+				Read-only financial access · Conversations are strictly private to you
+			{:else}
+				Connected to Headquarters MCP · Sensitive actions always ask for approval first
+			{/if}
 		</p>
 	</div>
 </div>

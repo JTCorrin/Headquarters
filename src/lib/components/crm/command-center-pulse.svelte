@@ -21,6 +21,7 @@
 		openTasks: TaskListItem[];
 		overdueTaskCount: number;
 		upcomingMeetings: DashboardMeeting[];
+		financialOnly?: boolean;
 		loading?: boolean;
 		collapsed?: boolean;
 		onAskPrompt: (prompt: string) => void;
@@ -34,6 +35,7 @@
 		openTasks,
 		overdueTaskCount,
 		upcomingMeetings,
+		financialOnly = false,
 		loading = false,
 		collapsed = $bindable(false),
 		onAskPrompt,
@@ -83,7 +85,8 @@
 					<span class="ml-1 font-normal text-foreground/80 normal-case">
 						· {primaryStat.label}
 						{primaryStat.value}
-						· {attentionItems.length} attention · {openTasks.length} tasks
+						· {attentionItems.length} attention{#if !financialOnly}
+							· {openTasks.length} tasks{/if}
 					</span>
 				{/if}
 			</button>
@@ -103,7 +106,12 @@
 		</div>
 
 		{#if !collapsed}
-			<div class="mt-2 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+			<div
+				class={cn(
+					'mt-2 grid grid-cols-2 gap-2.5',
+					financialOnly ? 'lg:grid-cols-3' : 'lg:grid-cols-4'
+				)}
+			>
 				<!-- Card 1: Receivables / Primary -->
 				<button
 					type="button"
@@ -138,7 +146,9 @@
 					type="button"
 					onclick={() =>
 						onAskPrompt(
-							'Plot a Cash vs Booked trend chart over the last 6 months and summarize my cashflow and quote pipeline.'
+							financialOnly
+								? 'Plot a Cash vs Booked trend chart over the last 6 months and summarize monthly cashflow.'
+								: 'Plot a Cash vs Booked trend chart over the last 6 months and summarize my cashflow and quote pipeline.'
 						)}
 					class="group flex flex-col justify-between rounded-2xl bg-card p-3 text-left ring-1 ring-foreground/8 transition-all hover:bg-muted/40 hover:ring-foreground/20 dark:ring-foreground/12"
 				>
@@ -171,7 +181,9 @@
 					type="button"
 					onclick={() =>
 						onAskPrompt(
-							'Review everything that needs my attention right now (overdue invoices, expiring quotes, overdue tasks) and suggest the top next actions.'
+							financialOnly
+								? 'Review overdue and due-soon invoices and open vendor bills that need accounting attention.'
+								: 'Review everything that needs my attention right now (overdue invoices, expiring quotes, overdue tasks) and suggest the top next actions.'
 						)}
 					class="group flex flex-col justify-between rounded-2xl bg-card p-3 text-left ring-1 ring-foreground/8 transition-all hover:bg-muted/40 hover:ring-foreground/20 dark:ring-foreground/12"
 				>
@@ -200,47 +212,49 @@
 					</p>
 				</button>
 
-				<!-- Card 4: Today (Tasks + Meetings) -->
-				<button
-					type="button"
-					onclick={() =>
-						onAskPrompt(
-							'Show my open tasks as an interactive checklist and list my upcoming meetings.'
-						)}
-					class="group flex flex-col justify-between rounded-2xl bg-card p-3 text-left ring-1 ring-foreground/8 transition-all hover:bg-muted/40 hover:ring-foreground/20 dark:ring-foreground/12"
-				>
-					<div class="flex items-center justify-between gap-2">
-						<span
-							class="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground"
-						>
-							<CalendarClockIcon class="size-3.5" />
-							Today
-						</span>
-						<SparklesIcon
-							class="size-3 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100"
-						/>
-					</div>
-					<p class="mt-1.5 truncate text-lg font-semibold tracking-tight tabular-nums">
-						{openTasks.length}
-						<span class="text-xs font-normal text-muted-foreground">
-							{openTasks.length === 1 ? 'task' : 'tasks'}
-						</span>
-						{#if upcomingMeetings.length > 0}
-							<span class="ml-1 text-xs font-normal text-muted-foreground">
-								· {upcomingMeetings.length} mtg
+				{#if !financialOnly}
+					<!-- Card 4: Today (Tasks + Meetings) -->
+					<button
+						type="button"
+						onclick={() =>
+							onAskPrompt(
+								'Show my open tasks as an interactive checklist and list my upcoming meetings.'
+							)}
+						class="group flex flex-col justify-between rounded-2xl bg-card p-3 text-left ring-1 ring-foreground/8 transition-all hover:bg-muted/40 hover:ring-foreground/20 dark:ring-foreground/12"
+					>
+						<div class="flex items-center justify-between gap-2">
+							<span
+								class="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground"
+							>
+								<CalendarClockIcon class="size-3.5" />
+								Today
 							</span>
-						{/if}
-					</p>
-					<p class="mt-0.5 truncate text-[11px] text-muted-foreground">
-						{#if nextMeeting}
-							Next: {nextMeeting.title}
-						{:else if overdueTaskCount > 0}
-							{overdueTaskCount} overdue
-						{:else}
-							No meetings ahead
-						{/if}
-					</p>
-				</button>
+							<SparklesIcon
+								class="size-3 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100"
+							/>
+						</div>
+						<p class="mt-1.5 truncate text-lg font-semibold tracking-tight tabular-nums">
+							{openTasks.length}
+							<span class="text-xs font-normal text-muted-foreground">
+								{openTasks.length === 1 ? 'task' : 'tasks'}
+							</span>
+							{#if upcomingMeetings.length > 0}
+								<span class="ml-1 text-xs font-normal text-muted-foreground">
+									· {upcomingMeetings.length} mtg
+								</span>
+							{/if}
+						</p>
+						<p class="mt-0.5 truncate text-[11px] text-muted-foreground">
+							{#if nextMeeting}
+								Next: {nextMeeting.title}
+							{:else if overdueTaskCount > 0}
+								{overdueTaskCount} overdue
+							{:else}
+								No meetings ahead
+							{/if}
+						</p>
+					</button>
+				{/if}
 			</div>
 		{/if}
 	</div>

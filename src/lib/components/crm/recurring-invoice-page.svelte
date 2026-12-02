@@ -291,7 +291,7 @@
 	}
 
 	async function loadContactsForClient(clientId: string, epoch: RequestEpoch) {
-		if (!clientId || clientId.startsWith('00000000')) {
+		if (role === 'billing' || !clientId || clientId.startsWith('00000000')) {
 			contactOptions = [];
 			contactsClientId = null;
 			return;

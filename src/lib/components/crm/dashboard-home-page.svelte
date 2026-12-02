@@ -219,20 +219,26 @@
 		const epoch = captureEpoch();
 		viewState = { kind: 'loading' };
 		try {
-			const [membershipRows, orgMembers] = await Promise.all([
-				api.organisations.list(),
-				api.orgMembers.list()
-			]);
+			const membershipRows = await api.organisations.list();
 			if (isStale(epoch)) return;
 			if (session.memberships.length === 0) {
 				session.setMemberships(membershipRows.map(toOrgMembershipSummary));
 			}
+			const currentRole = (roleFromMemberships(session.memberships, session.selectedOrgId) ??
+				'member') as MembershipRole;
+			const isBilling = currentRole === 'billing';
+
+			const orgMembers = isBilling ? [] : await api.orgMembers.list();
+			if (isStale(epoch)) return;
 			syncAssigneeContext(membershipRows, orgMembers);
 
-			const listed = await api.tasks.list({ limit: 50, assignee: 'me' });
-			if (isStale(epoch)) return;
-
-			tasks = listed.data.map((task) => toTaskListItem(task, listItemOptions()));
+			if (isBilling) {
+				tasks = [];
+			} else {
+				const listed = await api.tasks.list({ limit: 50, assignee: 'me' });
+				if (isStale(epoch)) return;
+				tasks = listed.data.map((task) => toTaskListItem(task, listItemOptions()));
+			}
 
 			try {
 				const summary = await api.dashboard.summary();
@@ -244,14 +250,18 @@
 				moneySummary = null;
 			}
 
-			try {
-				const upcoming = await api.meetings.list({ limit: 5, upcoming: true });
-				if (isStale(epoch)) return;
-				upcomingMeetingItems = upcoming.data.map(toMeetingListItem);
-			} catch {
-				if (isStale(epoch)) return;
-				// Meetings API may land after this FE cut — keep Home usable.
+			if (isBilling) {
 				upcomingMeetingItems = [];
+			} else {
+				try {
+					const upcoming = await api.meetings.list({ limit: 5, upcoming: true });
+					if (isStale(epoch)) return;
+					upcomingMeetingItems = upcoming.data.map(toMeetingListItem);
+				} catch {
+					if (isStale(epoch)) return;
+					// Meetings API may land after this FE cut — keep Home usable.
+					upcomingMeetingItems = [];
+				}
 			}
 
 			try {

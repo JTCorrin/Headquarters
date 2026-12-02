@@ -219,13 +219,23 @@
 			clientForm.form.set(toClientFormData(result.data));
 			viewState = { kind: 'ready' };
 
+			const currentRole = (roleFromMemberships(session.memberships, session.selectedOrgId) ??
+				'member') as MembershipRole;
+			const isBilling = currentRole === 'billing';
+
 			const [tab, timeline, projectList, money] = await Promise.all([
-				loadEntityEmailTab(api, 'client', clientId),
-				loadEntityTimeline(api, 'client', clientId),
-				api.projects.list({ client_id: clientId, limit: 50 }).catch(() => ({
-					data: [] as Awaited<ReturnType<typeof api.projects.list>>['data']
-				})),
-				loadClientMoneyItems(api, clientId)
+				isBilling
+					? Promise.resolve(emptyEntityEmailTabState())
+					: loadEntityEmailTab(api, 'client', clientId),
+				isBilling ? Promise.resolve([]) : loadEntityTimeline(api, 'client', clientId),
+				isBilling
+					? Promise.resolve({
+							data: [] as Awaited<ReturnType<typeof api.projects.list>>['data']
+						})
+					: api.projects.list({ client_id: clientId, limit: 50 }).catch(() => ({
+							data: [] as Awaited<ReturnType<typeof api.projects.list>>['data']
+						})),
+				loadClientMoneyItems(api, clientId, undefined, { includeQuotes: !isBilling })
 			]);
 			if (isStale(epoch)) return;
 			emailTab = tab;

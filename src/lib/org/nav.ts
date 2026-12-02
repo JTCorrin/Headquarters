@@ -52,6 +52,36 @@ export function appNavGroups(activeLabel?: string, role: MembershipRole = 'owner
 		active: mark('Switch organisation')
 	});
 
+	if (role === 'billing') {
+		return [
+			{
+				items: [
+					{ label: 'Assistant', href: '/', active: mark('Assistant') },
+					{ label: 'Dashboard', href: '/dashboard', active: mark('Dashboard') },
+					{ label: 'Clients', href: '/clients', active: mark('Clients') },
+					{ label: 'Products', href: '/products', active: mark('Products') }
+				]
+			},
+			{
+				label: 'Accounting',
+				items: [
+					{ label: 'Invoices', href: '/invoices', active: mark('Invoices') },
+					{
+						label: 'Recurring',
+						href: '/recurring-invoices',
+						active: mark('Recurring')
+					},
+					{ label: 'Bills', href: '/bills', active: mark('Bills') },
+					{ label: 'Payments', href: '/payments', active: mark('Payments') }
+				]
+			},
+			{
+				label: 'Organisation',
+				items: organisationItems
+			}
+		];
+	}
+
 	return [
 		{
 			items: [

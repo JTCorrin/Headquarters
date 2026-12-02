@@ -333,10 +333,14 @@
 				session.setMemberships(membershipRows.map(toOrgMembershipSummary));
 			}
 
+			const currentRole = (roleFromMemberships(session.memberships, session.selectedOrgId) ??
+				'member') as MembershipRole;
+			const isBilling = currentRole === 'billing';
+
 			const [result, clients, contacts, catalog, rates, branding] = await Promise.all([
 				api.invoices.get(invoiceId),
 				api.clients.list({ limit: 100 }),
-				api.contacts.list({ limit: 100 }),
+				isBilling ? Promise.resolve({ data: [] }) : api.contacts.list({ limit: 100 }),
 				api.products.list({ limit: 100, status: 'active' }),
 				api.taxRates.list({ limit: 100 }),
 				api.organisationConfig.getBranding()
@@ -373,25 +377,27 @@
 				label: c.display_name || c.primary_email || c.id,
 				clientId: c.client_id ?? null
 			}));
-			const selectedIds = new Set(
-				(result.data.recipients ?? [])
-					.map((r) => r.contact_id)
-					.concat(result.data.contact_id ? [result.data.contact_id] : [])
-			);
-			for (const selectedContactId of selectedIds) {
-				if (options.some((c) => c.id === selectedContactId)) continue;
-				try {
-					const pinned = await api.contacts.get(selectedContactId);
+			if (!isBilling) {
+				const selectedIds = new Set(
+					(result.data.recipients ?? [])
+						.map((r) => r.contact_id)
+						.concat(result.data.contact_id ? [result.data.contact_id] : [])
+				);
+				for (const selectedContactId of selectedIds) {
+					if (options.some((c) => c.id === selectedContactId)) continue;
+					try {
+						const pinned = await api.contacts.get(selectedContactId);
+						if (isStale(epoch)) return;
+						options.push({
+							id: pinned.data.id,
+							label: pinned.data.display_name || pinned.data.primary_email || pinned.data.id,
+							clientId: pinned.data.client_id ?? null
+						});
+					} catch {
+						// Keep form recipients; never clear solely because the option page truncated.
+					}
 					if (isStale(epoch)) return;
-					options.push({
-						id: pinned.data.id,
-						label: pinned.data.display_name || pinned.data.primary_email || pinned.data.id,
-						clientId: pinned.data.client_id ?? null
-					});
-				} catch {
-					// Keep form recipients; never clear solely because the option page truncated.
 				}
-				if (isStale(epoch)) return;
 			}
 			contactOptions = options;
 			viewState = { kind: 'ready' };

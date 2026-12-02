@@ -27,7 +27,9 @@
 	import type { MembershipRole, OrganisationCreateData } from '$lib/schemas/organisation.js';
 	import type { MeetingListItem } from '$lib/schemas/meeting.js';
 	import type { TaskAssigneeOption, TaskListItem } from '$lib/schemas/task.js';
-	import AssistantChat from '$lib/components/assistant/assistant-chat.svelte';
+	import AssistantChat, {
+		type AssistantStarterPrompt
+	} from '$lib/components/assistant/assistant-chat.svelte';
 	import AppShell from './app-shell.svelte';
 	import CommandCenterPulse from './command-center-pulse.svelte';
 	import type {
@@ -75,7 +77,41 @@
 	const role = $derived(
 		(roleFromMemberships(session.memberships, session.selectedOrgId) ?? 'member') as MembershipRole
 	);
+	const isBillingRole = $derived(role === 'billing');
 	const navGroups = $derived(appNavGroups('Assistant', role));
+
+	const ACCOUNTANT_STARTERS: AssistantStarterPrompt[] = [
+		{
+			label: 'Unpaid & overdue invoices',
+			prompt:
+				'Show me all unpaid and overdue invoices in a table with client names, issue dates, due dates, and balances.'
+		},
+		{
+			label: 'Monthly revenue & cashflow',
+			prompt:
+				'Plot a chart comparing monthly cash collected vs booked invoices over the last 6 months and summarize key trends.'
+		},
+		{
+			label: 'Vendor bills & payables',
+			prompt:
+				'List all open and overdue vendor bills with vendor names, due dates, and amounts due.'
+		},
+		{
+			label: 'Tax / VAT breakdown',
+			prompt:
+				'Summarize subtotal, tax, and gross totals across recent invoices and vendor bills grouped by status and tax rate.'
+		},
+		{
+			label: 'Recurring revenue summary',
+			prompt:
+				'Summarize active recurring invoice schedules with clients, cadence, and amounts.'
+		},
+		{
+			label: 'Bills & receipts check',
+			prompt:
+				'Review recent vendor bills and check which ones have uploaded receipt attachments.'
+		}
+	];
 
 	const openTasks = $derived(
 		tasks.filter((t) => t.rawStatus !== 'done' && t.rawStatus !== 'cancelled')
@@ -152,20 +188,29 @@
 		const epoch = captureEpoch();
 		loadingPulse = true;
 		try {
-			const [membershipRows, orgMembers] = await Promise.all([
-				api.organisations.list(),
-				api.orgMembers.list().catch(() => [] as ApiOrgMember[])
-			]);
+			const membershipRows = await api.organisations.list();
 			if (isStale(epoch)) return;
 			if (session.memberships.length === 0) {
 				session.setMemberships(membershipRows.map(toOrgMembershipSummary));
 			}
+
+			const currentRole = (roleFromMemberships(session.memberships, session.selectedOrgId) ??
+				'member') as MembershipRole;
+			const orgMembers =
+				currentRole === 'billing'
+					? ([] as ApiOrgMember[])
+					: await api.orgMembers.list().catch(() => [] as ApiOrgMember[]);
+			if (isStale(epoch)) return;
 			syncAssigneeContext(membershipRows, orgMembers);
 
 			const [listedTasks, summary, upcoming] = await Promise.all([
-				api.tasks.list({ limit: 50, assignee: 'me' }).catch(() => null),
+				currentRole === 'billing'
+					? Promise.resolve(null)
+					: api.tasks.list({ limit: 50, assignee: 'me' }).catch(() => null),
 				api.dashboard.summary().catch(() => null),
-				api.meetings.list({ limit: 5, upcoming: true }).catch(() => null)
+				currentRole === 'billing'
+					? Promise.resolve(null)
+					: api.meetings.list({ limit: 5, upcoming: true }).catch(() => null)
 			]);
 			if (isStale(epoch)) return;
 
@@ -239,6 +284,7 @@
 					{openTasks}
 					overdueTaskCount={overdueTasks.length}
 					{upcomingMeetings}
+					financialOnly={isBillingRole}
 					loading={loadingPulse}
 					bind:collapsed={pulseCollapsed}
 					onAskPrompt={handleAskPrompt}
@@ -255,6 +301,7 @@
 						timezone={orgTimezone}
 						membershipId={currentMembershipId}
 						{role}
+						starterPrompts={isBillingRole ? ACCOUNTANT_STARTERS : undefined}
 						onDataMutated={() => void loadPulse()}
 						class="min-h-0 flex-1"
 					/>

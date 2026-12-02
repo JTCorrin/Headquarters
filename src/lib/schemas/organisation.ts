@@ -270,6 +270,16 @@ export function canAccessPersonalConfig(role: MembershipRole): boolean {
 	return role !== 'billing';
 }
 
+/** CRM sales, contacts, leads, work, and comms routes — excluded for Accountant / Billing. */
+export function canAccessSalesAndWork(role: MembershipRole): boolean {
+	return role !== 'billing';
+}
+
+/** Quotes visibility — excluded for Accountant / Billing. */
+export function canAccessQuotes(role: MembershipRole): boolean {
+	return role !== 'billing';
+}
+
 export function roleLabel(role: MembershipRole): string {
 	switch (role) {
 		case 'owner':
@@ -279,8 +289,23 @@ export function roleLabel(role: MembershipRole): string {
 		case 'member':
 			return 'Member';
 		case 'billing':
-			return 'Billing';
+			return 'Accountant / Billing';
 		case 'readonly':
 			return 'Read-only';
+	}
+}
+
+export function roleDescription(role: MembershipRole): string {
+	switch (role) {
+		case 'owner':
+			return 'Full organisation access, including billing, integrations, and ownership transfer.';
+		case 'admin':
+			return 'Full CRM access plus team, API keys, and audit log management.';
+		case 'member':
+			return 'Day-to-day read and write access across CRM, accounting, and comms.';
+		case 'billing':
+			return 'Read-only financial access (invoices, bills & receipts, payments, recurring, clients, vendors, products, tax rates) plus a private AI Assistant.';
+		case 'readonly':
+			return 'Read-only access across the organisation without editing records.';
 	}
 }

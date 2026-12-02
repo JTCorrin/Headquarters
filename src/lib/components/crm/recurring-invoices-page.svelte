@@ -125,7 +125,7 @@
 	}
 
 	async function loadContactsForClient(clientId: string, epoch: RequestEpoch) {
-		if (isPlaceholderClientId(clientId)) {
+		if (role === 'billing' || isPlaceholderClientId(clientId)) {
 			contactOptions = [];
 			contactsClientId = null;
 			return;

@@ -4,12 +4,16 @@ import {
 	canAccessAuditLog,
 	canAccessOrgConfigRoutes,
 	canAccessPersonalConfig,
+	canAccessQuotes,
+	canAccessSalesAndWork,
 	canMutateCrmRecords,
 	canMutateOrgConfig,
 	isIanaTimezone,
 	organisationConfigSchema,
 	organisationCreateSchema,
 	profilePreferencesSchema,
+	roleDescription,
+	roleLabel,
 	slugifyOrganisationName,
 	taxRateFormSchema
 } from './organisation.js';
@@ -163,6 +167,12 @@ describe('organisation schemas', () => {
 		expect(canMutateCrmRecords('member')).toBe(true);
 		expect(canMutateCrmRecords('readonly')).toBe(false);
 		expect(canMutateCrmRecords('billing')).toBe(false);
+		expect(canAccessSalesAndWork('billing')).toBe(false);
+		expect(canAccessQuotes('billing')).toBe(false);
+		expect(canAccessSalesAndWork('readonly')).toBe(true);
+		expect(canAccessQuotes('readonly')).toBe(true);
+		expect(roleLabel('billing')).toBe('Accountant / Billing');
+		expect(roleDescription('billing')).toMatch(/private AI Assistant/i);
 	});
 
 	it('accepts org config and theme preference enums', () => {
