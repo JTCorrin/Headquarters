@@ -28,6 +28,7 @@ describe('assistant server provider resolution', () => {
 					data: {
 						provider: 'openrouter',
 						model: 'anthropic/claude-sonnet-4',
+						role: 'billing',
 						stub_mode: false
 					}
 				}),
@@ -54,7 +55,8 @@ describe('assistant server provider resolution', () => {
 			provider: 'openrouter',
 			model: 'anthropic/claude-sonnet-4',
 			baseURL: 'https://proj.supabase.co/functions/v1/api-v1/assistant/llm/openrouter',
-			stubMode: false
+			stubMode: false,
+			verifiedRole: 'billing'
 		});
 	});
 

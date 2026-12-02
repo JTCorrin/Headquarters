@@ -31,6 +31,8 @@ Deno.test('filterToolsForAuth restricts billing members to financial read tools'
   assert(names.has('get_dashboard_summary'))
   assert(names.has('list_invoices'))
   assert(names.has('list_bills'))
+  assert(names.has('list_entity_documents'))
+  assertEquals(names.has('list_org_members'), false)
   assertEquals(names.has('list_leads'), false)
   assertEquals(names.has('create_invoice'), false)
   assertEquals(names.has('list_notes'), false)

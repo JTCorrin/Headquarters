@@ -99,14 +99,25 @@ function databaseError(error: DatabaseError, requestId: string): ApiError {
   return new ApiError(500, 'INTERNAL_ERROR', 'Document operation failed')
 }
 
-function assertCanReadDocuments(role: MembershipRole): void {
+const BILLING_DOCUMENT_ENTITY_TYPES = new Set(['bill', 'invoice'])
+
+function assertCanReadDocuments(role: MembershipRole, entityType?: string): void {
   if (role === 'billing') {
-    throw new ApiError(403, 'FORBIDDEN', 'Billing members cannot access documents')
+    if (entityType && !BILLING_DOCUMENT_ENTITY_TYPES.has(entityType)) {
+      throw new ApiError(
+        403,
+        'FORBIDDEN',
+        'Accountant / Billing members can only access bill and invoice documents',
+      )
+    }
+    return
   }
 }
 
 function assertCanMutateDocuments(role: MembershipRole): void {
-  assertCanReadDocuments(role)
+  if (role === 'billing') {
+    throw new ApiError(403, 'FORBIDDEN', 'Accountant / Billing members cannot modify documents')
+  }
   if (role === 'readonly') {
     throw new ApiError(403, 'FORBIDDEN', 'Readonly members cannot modify documents')
   }
@@ -731,7 +742,7 @@ export function handleDocuments(
     const action = entityMatch[4]
 
     if (resource === 'documents' && !action) {
-      assertCanReadDocuments(role)
+      assertCanReadDocuments(role, entityType)
       if (req.method === 'GET') {
         return browseEntityDocuments(req, db, orgId, entityType, entityId, requestId)
       }

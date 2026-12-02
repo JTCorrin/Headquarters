@@ -24,3 +24,20 @@ Deno.test('invitation email uses encoded one-time token and safe HTML', () => {
   assertStringIncludes(content.bodyHtml, 'A &amp; B &lt;CRM&gt;')
   assertStringIncludes(content.bodyHtml, 'Owner &lt;Admin&gt;')
 })
+
+Deno.test('invitation email renders human-friendly role label for billing/accountant', () => {
+  const content = invitationEmailContent(
+    {
+      to: 'accountant@example.test',
+      organisationName: 'Acme Ltd',
+      inviterName: 'Jane Owner',
+      role: 'billing',
+      token: 'crm_inv_abc',
+      expiresAt: '2026-08-17T10:00:00.000Z',
+    },
+    'https://crm.example.test',
+  )
+
+  assertStringIncludes(content.bodyText, 'as Accountant / Billing.')
+  assertStringIncludes(content.bodyHtml, 'as Accountant / Billing.</p>')
+})

@@ -48,7 +48,6 @@ const USER_ONLY_TOOLS = new Set([
 const BILLING_ALLOWED_TOOLS = new Set([
   'search_crm',
   'get_dashboard_summary',
-  'list_org_members',
   'get_org_config',
   'list_tax_rates',
   'list_clients',
@@ -67,6 +66,7 @@ const BILLING_ALLOWED_TOOLS = new Set([
   'get_product_category',
   'list_recurring_invoices',
   'get_recurring_invoice',
+  'list_entity_documents',
   'list_org_timeline',
   'list_entity_timeline',
 ])

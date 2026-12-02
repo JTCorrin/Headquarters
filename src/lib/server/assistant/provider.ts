@@ -15,6 +15,7 @@ export type ResolvedAiTransport =
 			provider: AssistantAiProvider;
 			model: string;
 			apiKey: string;
+			verifiedRole?: string;
 	  }
 	| {
 			mode: 'proxy';
@@ -26,6 +27,7 @@ export type ResolvedAiTransport =
 			anonKey: string;
 			fetchImpl: typeof fetch;
 			stubMode: boolean;
+			verifiedRole?: string;
 	  };
 
 const DEFAULT_MODELS: Record<AssistantAiProvider, string> = {
@@ -122,16 +124,21 @@ export async function resolveOrgAiTransport(input: {
 
 		if (response.ok) {
 			const payload = (await response.json()) as {
-				data?: { provider?: string; model?: string; api_key?: string };
+				data?: { provider?: string; model?: string; api_key?: string; role?: string };
 			};
 			const provider = payload.data?.provider;
 			const apiKey = payload.data?.api_key?.trim();
+			const verifiedRole =
+				typeof payload.data?.role === 'string' && payload.data.role.trim()
+					? payload.data.role.trim()
+					: undefined;
 			if (isSupportedProvider(provider) && apiKey) {
 				return {
 					mode: 'direct',
 					provider,
 					model: payload.data?.model?.trim() || DEFAULT_MODELS[provider],
-					apiKey
+					apiKey,
+					...(verifiedRole ? { verifiedRole } : {})
 				};
 			}
 		}
@@ -153,9 +160,13 @@ export async function resolveOrgAiTransport(input: {
 
 	if (providerResponse.ok) {
 		const payload = (await providerResponse.json()) as {
-			data?: { provider?: string; model?: string; stub_mode?: boolean };
+			data?: { provider?: string; model?: string; role?: string; stub_mode?: boolean };
 		};
 		const provider = payload.data?.provider;
+		const verifiedRole =
+			typeof payload.data?.role === 'string' && payload.data.role.trim()
+				? payload.data.role.trim()
+				: undefined;
 		if (isSupportedProvider(provider)) {
 			return {
 				mode: 'proxy',
@@ -166,7 +177,8 @@ export async function resolveOrgAiTransport(input: {
 				orgId: input.orgId,
 				anonKey,
 				fetchImpl: input.fetchImpl,
-				stubMode: payload.data?.stub_mode === true
+				stubMode: payload.data?.stub_mode === true,
+				...(verifiedRole ? { verifiedRole } : {})
 			};
 		}
 	}

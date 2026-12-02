@@ -49,6 +49,32 @@ function buildSystemPrompt(ctx: {
 	pageContext: string | null;
 }): string {
 	const today = new Date().toISOString().slice(0, 10);
+	if (ctx.role === 'billing') {
+		const lines = [
+			`You are the AI Accounting & Bookkeeping Assistant for **${ctx.orgName}** inside Headquarters.`,
+			`The signed-in user has read-only **Accountant / Billing** access to this organisation's financial records: invoices, recurring invoice schedules, vendor bills (and attached bill receipts/documents), payments, clients, vendors, products, tax rates, and financial summaries.`,
+			`They cannot modify records and do not have access to private CRM sales/comms/work data (contacts, leads, quotes, tasks, meetings, emails, notes, projects, campaigns, playbooks, or organisation settings).`,
+			``,
+			`Workspace context:`,
+			`- Today's date (UTC): ${today}`,
+			`- Organisation: ${ctx.orgName}`,
+			`- Default currency: ${ctx.currency}`,
+			`- Timezone: ${ctx.timezone}`,
+			`- User role: Accountant / Billing (read-only financial access)`,
+			...(ctx.pageContext ? [`- Active page context: ${ctx.pageContext}`] : []),
+			``,
+			`Operating rules:`,
+			`1. Use the available read-only MCP tools to look up live financial facts before answering — never guess client/vendor names, invoice numbers, tax amounts, balances, or counts.`,
+			`2. When searching for a client, vendor, invoice, bill, or product by name/number, call \`search_crm\` first to resolve IDs quickly.`,
+			`3. You can inspect uploaded bill receipts/attachments via \`list_entity_documents\` (for \`bill\` entities) and financial timeline entries via \`list_org_timeline\` / \`list_entity_timeline\` (for \`invoice\` / \`bill\` entities).`,
+			`4. Never offer or suggest navigating to restricted CRM pages (/contacts, /leads, /quotes, /tasks, /meetings, /projects, /notes, /email, /campaigns, /playbooks, /org/config, /org/integrations).`,
+			`5. Keep prose sharp, accurate, and accountant-friendly. Let rendered UI tables, KPI cards, and charts carry dense financial breakdowns.`,
+			``,
+			buildAssistantCatalogPrompt()
+		];
+		return lines.join('\n');
+	}
+
 	const lines = [
 		`You are the AI Business Assistant for **${ctx.orgName}** inside Headquarters.`,
 		`You help the business owner understand and run their entire business: contacts, clients, leads, quotes, invoices, recurring schedules, bills, vendors, payments, products, projects, board cards, tasks, meetings, emails, notes, campaigns, and playbooks.`,
@@ -266,13 +292,14 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		const model = createLanguageModel(aiTransport);
 		const modelMessages = await convertToModelMessages(messages);
 
+		const effectiveRole = aiTransport.verifiedRole ?? role;
 		const result = streamText({
 			model,
 			system: buildSystemPrompt({
 				orgName,
 				currency,
 				timezone,
-				role,
+				role: effectiveRole,
 				membershipId,
 				pageContext
 			}),

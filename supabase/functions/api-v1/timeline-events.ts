@@ -97,9 +97,20 @@ export function parseEntityType(value: string): TimelineEntityType {
   return value as TimelineEntityType
 }
 
-function assertCanReadTimeline(role: MembershipRole): void {
-  // Select RLS already gates lead/conversion rows for billing; HTTP allows all member roles.
-  void role
+const BILLING_TIMELINE_ENTITY_TYPES = new Set<TimelineEntityType>(['invoice', 'bill'])
+
+function assertCanReadTimeline(
+  role: MembershipRole,
+  entityType?: TimelineEntityType,
+): void {
+  // Select RLS restricts org timeline feeds to invoice/bill rows for billing.
+  if (role === 'billing' && entityType && !BILLING_TIMELINE_ENTITY_TYPES.has(entityType)) {
+    throw new ApiError(
+      403,
+      'FORBIDDEN',
+      'Accountant / Billing members can only access invoice and bill timelines',
+    )
+  }
 }
 
 function assertCanWriteTimeline(role: MembershipRole): void {
@@ -473,7 +484,7 @@ export async function handleTimelineEvents(
   const entityId = parseUuid(match[2], 'entity_id')
 
   if (req.method === 'GET') {
-    assertCanReadTimeline(role)
+    assertCanReadTimeline(role, entityType)
     return await listTimelineEvents(
       req,
       db,

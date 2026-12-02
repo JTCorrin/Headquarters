@@ -64,8 +64,6 @@ export async function handleInternalAiCredentials(
     throw new ApiError(403, 'FORBIDDEN', 'Internal assistant secret is missing or invalid')
   }
 
-  // Billing members still have org read access; resolve org provider for any active member.
-  void role
   const active = await resolveActiveAiProvider(db, orgId)
   const service = serviceRoleClient()
   const { data: creds, error: credError } = await service.rpc('read_ai_integration_credentials', {
@@ -89,6 +87,7 @@ export async function handleInternalAiCredentials(
         provider: active.provider,
         model,
         api_key: apiKey.trim(),
+        role,
       },
     },
     200,
@@ -111,7 +110,6 @@ export async function handleAssistantProvider(
   if (req.method !== 'GET') {
     throw new ApiError(405, 'METHOD_NOT_ALLOWED', 'Method not allowed')
   }
-  void role
   const active = await resolveActiveAiProvider(db, orgId)
   const model = active.selectedModel?.trim() || DEFAULT_MODELS[active.provider]
   return jsonResponse(
@@ -119,6 +117,7 @@ export async function handleAssistantProvider(
       data: {
         provider: active.provider,
         model,
+        role,
         stub_mode: isAiCompletionStubMode(),
       },
     },

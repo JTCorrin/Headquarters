@@ -38,6 +38,23 @@ export function parseSmtpSecurity(raw: unknown): SmtpSecurity {
   throw new Error('Mailbox SMTP security is invalid')
 }
 
+function formatInvitationRole(role: string): string {
+  switch (role) {
+    case 'billing':
+      return 'Accountant / Billing'
+    case 'readonly':
+      return 'Read-only'
+    case 'admin':
+      return 'Admin'
+    case 'member':
+      return 'Member'
+    case 'owner':
+      return 'Owner'
+    default:
+      return role
+  }
+}
+
 export function invitationEmailContent(
   input: SystemInvitationEmail,
   appBaseUrl: string,
@@ -52,8 +69,9 @@ export function invitationEmailContent(
   }`
   const subject = `You're invited to ${input.organisationName}`
   const expiry = new Date(input.expiresAt).toUTCString()
+  const roleLabel = formatInvitationRole(input.role)
   const bodyText = [
-    `${input.inviterName} invited you to join ${input.organisationName} as ${input.role}.`,
+    `${input.inviterName} invited you to join ${input.organisationName} as ${roleLabel}.`,
     '',
     `Accept the invitation: ${acceptUrl}`,
     '',
@@ -62,7 +80,7 @@ export function invitationEmailContent(
   const bodyHtml = [
     `<p>${escapeHtml(input.inviterName)} invited you to join <strong>${
       escapeHtml(input.organisationName)
-    }</strong> as ${escapeHtml(input.role)}.</p>`,
+    }</strong> as ${escapeHtml(roleLabel)}.</p>`,
     `<p><a href="${escapeHtml(acceptUrl)}">Accept invitation</a></p>`,
     `<p>This one-time invitation expires ${escapeHtml(expiry)}. Sign in with ${
       escapeHtml(input.to)
