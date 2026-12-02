@@ -52,7 +52,12 @@ import { handleProfilePreferences } from './profile-preferences.ts'
 import { handleQuotes } from './quotes.ts'
 import { handleTaxRates } from './tax-rates.ts'
 import { handleMcp } from './mcp.ts'
-import { handleAssistantThreads, handleInternalAiCredentials } from './assistant.ts'
+import {
+  handleAssistantLlmProxy,
+  handleAssistantProvider,
+  handleAssistantThreads,
+  handleInternalAiCredentials,
+} from './assistant.ts'
 import { handleOrgTimelineEvents, handleTimelineEvents } from './timeline-events.ts'
 import { buildApiV1CorsHeaders, resolveApiKeyOrgId } from './org-context.ts'
 
@@ -325,6 +330,33 @@ async function routeOrgScoped(
     return await handleInternalAiCredentials(
       req,
       db,
+      orgId,
+      membership.role,
+      requestId,
+    )
+  }
+
+  if (path === '/api/v1/assistant/provider') {
+    if (actorType !== 'user') {
+      throw new ApiError(403, 'FORBIDDEN', 'User session is required')
+    }
+    return await handleAssistantProvider(
+      req,
+      db,
+      orgId,
+      membership.role,
+      requestId,
+    )
+  }
+
+  if (path.startsWith('/api/v1/assistant/llm/')) {
+    if (actorType !== 'user') {
+      throw new ApiError(403, 'FORBIDDEN', 'User session is required')
+    }
+    return await handleAssistantLlmProxy(
+      req,
+      db,
+      path,
       orgId,
       membership.role,
       requestId,

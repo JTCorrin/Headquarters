@@ -99,10 +99,33 @@
 	let activeThreadId = $state<string | null>(null);
 	let threadsOpen = $state(false);
 	let loadingThreads = $state(false);
+	let openingThread = $state(false);
 	let providerNotConfigured = $state(false);
 	let chatErrorMessage = $state<string | null>(null);
 	let scrollContainer = $state<HTMLDivElement | null>(null);
 	let textareaEl = $state<HTMLTextAreaElement | null>(null);
+
+	const activeThreadTitle = $derived(
+		activeThreadId ? (threads.find((t) => t.id === activeThreadId)?.title ?? null) : null
+	);
+
+	function rememberActiveThread(threadId: string | null) {
+		try {
+			const key = `hq:assistant:active-thread:${orgId}`;
+			if (threadId) sessionStorage.setItem(key, threadId);
+			else sessionStorage.removeItem(key);
+		} catch {
+			// Ignore storage errors in restricted browsing contexts.
+		}
+	}
+
+	function readRememberedThread(): string | null {
+		try {
+			return sessionStorage.getItem(`hq:assistant:active-thread:${orgId}`);
+		} catch {
+			return null;
+		}
+	}
 
 	function extractErrorInfo(error: unknown): { code?: string; message: string } {
 		const raw = error instanceof Error ? error.message : String(error ?? 'Request failed');
@@ -134,7 +157,17 @@
 				const created = await api.assistantThreads.create(autoTitle);
 				threadId = created.id;
 				activeThreadId = created.id;
+				rememberActiveThread(created.id);
 				threads = [created, ...threads.filter((t) => t.id !== created.id)];
+			} else {
+				const nowIso = new Date().toISOString();
+				const existing = threads.find((t) => t.id === threadId);
+				if (existing) {
+					threads = [
+						{ ...existing, last_message_at: nowIso },
+						...threads.filter((t) => t.id !== threadId)
+					];
+				}
 			}
 
 			await api.assistantThreads.saveMessages(
@@ -232,9 +265,11 @@
 	async function openThread(threadId: string) {
 		threadsOpen = false;
 		if (isBusy) await chat.stop();
+		openingThread = true;
 		try {
 			const detail = await api.assistantThreads.get(threadId);
 			activeThreadId = detail.id;
+			rememberActiveThread(detail.id);
 			chat.messages = detail.messages.map((m) => ({
 				id: m.id,
 				role: m.role,
@@ -245,6 +280,8 @@
 			void scrollToBottom();
 		} catch {
 			toast.error('Could not open that conversation.');
+		} finally {
+			openingThread = false;
 		}
 	}
 
@@ -264,6 +301,7 @@
 	export function startNewChat() {
 		if (isBusy) void chat.stop();
 		activeThreadId = null;
+		rememberActiveThread(null);
 		chat.messages = [];
 		chatErrorMessage = null;
 		providerNotConfigured = false;
@@ -354,8 +392,20 @@
 		});
 	}
 
+	$effect(() => {
+		if (threadsOpen) {
+			void loadThreads();
+		}
+	});
+
 	onMount(() => {
-		void loadThreads();
+		void (async () => {
+			await loadThreads();
+			const remembered = readRememberedThread();
+			if (remembered && threads.some((t) => t.id === remembered)) {
+				await openThread(remembered);
+			}
+		})();
 	});
 </script>
 
@@ -364,20 +414,17 @@
 	<div
 		class="mx-auto flex w-full max-w-4xl items-center justify-between gap-2 px-4 pt-2 pb-1 sm:px-6"
 	>
-		<div class="flex items-center gap-1.5">
+		<div class="flex min-w-0 items-center gap-1.5">
 			<Popover.Root bind:open={threadsOpen}>
 				<Popover.Trigger>
 					{#snippet child({ props })}
 						<Button
-							{...props}
 							type="button"
 							variant="ghost"
 							size="sm"
 							class="h-7 gap-1.5 rounded-full px-2.5 text-xs text-muted-foreground hover:text-foreground"
-							onclick={() => {
-								void loadThreads();
-							}}
 							data-testid="assistant-threads-trigger"
+							{...props}
 						>
 							<HistoryIcon class="size-3.5" />
 							<span>Conversations</span>
@@ -389,7 +436,7 @@
 						</Button>
 					{/snippet}
 				</Popover.Trigger>
-				<Popover.Content align="start" class="w-80 p-2">
+				<Popover.Content align="start" class="w-80 p-2" data-testid="assistant-threads-panel">
 					<div class="mb-2 flex items-center justify-between px-2 pt-1">
 						<p class="text-xs font-semibold">Recent conversations</p>
 						<Button
@@ -420,6 +467,7 @@
 											'min-w-0 flex-1 rounded-lg px-2.5 py-2 text-left text-xs transition-colors hover:bg-muted',
 											activeThreadId === thread.id && 'bg-muted font-medium'
 										)}
+										data-testid="assistant-thread-item"
 									>
 										<p class="truncate">{thread.title}</p>
 										<p class="mt-0.5 text-[10px] text-muted-foreground">
@@ -443,6 +491,11 @@
 					{/if}
 				</Popover.Content>
 			</Popover.Root>
+			{#if activeThreadTitle}
+				<span class="hidden truncate text-xs text-muted-foreground sm:inline">
+					· {activeThreadTitle}
+				</span>
+			{/if}
 		</div>
 
 		{#if !isEmpty}
@@ -463,7 +516,11 @@
 	<!-- Message stream / Empty state -->
 	<div bind:this={scrollContainer} class="min-h-0 flex-1 overflow-y-auto px-4 sm:px-6">
 		<div class="mx-auto flex w-full max-w-4xl flex-col py-4">
-			{#if isEmpty}
+			{#if openingThread}
+				<div class="my-auto flex items-center justify-center py-12 text-xs text-muted-foreground">
+					Loading conversation…
+				</div>
+			{:else if isEmpty}
 				<div class="my-auto flex flex-col items-center justify-center py-8 text-center sm:py-12">
 					<div
 						class="mb-4 flex size-11 items-center justify-center rounded-2xl bg-foreground text-background shadow-sm"

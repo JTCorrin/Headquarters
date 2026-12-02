@@ -1,6 +1,12 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import type { Database, Json } from '../_shared/database.ts'
-import { DEFAULT_MODELS, resolveActiveAiProvider } from './ai-provider.ts'
+import {
+  type AiProviderName,
+  DEFAULT_MODELS,
+  isAiCompletionStubMode,
+  resolveActiveAiProvider,
+  shouldStubAiCompletion,
+} from './ai-provider.ts'
 import { ApiError, jsonBody, jsonResponse, parseLimit, parseUuid } from './http.ts'
 
 type DatabaseClient = SupabaseClient<Database>
@@ -88,6 +94,194 @@ export async function handleInternalAiCredentials(
     200,
     requestId,
   )
+}
+
+/**
+ * Resolve the active org AI provider + selected model without exposing secrets.
+ * Used by SvelteKit `/api/assistant/chat` so deployments work out of the box
+ * with zero extra shared secrets.
+ */
+export async function handleAssistantProvider(
+  req: Request,
+  db: DatabaseClient,
+  orgId: string,
+  role: MembershipRole,
+  requestId: string,
+): Promise<Response> {
+  if (req.method !== 'GET') {
+    throw new ApiError(405, 'METHOD_NOT_ALLOWED', 'Method not allowed')
+  }
+  void role
+  const active = await resolveActiveAiProvider(db, orgId)
+  const model = active.selectedModel?.trim() || DEFAULT_MODELS[active.provider]
+  return jsonResponse(
+    {
+      data: {
+        provider: active.provider,
+        model,
+        stub_mode: isAiCompletionStubMode(),
+      },
+    },
+    200,
+    requestId,
+  )
+}
+
+/**
+ * Strict allowlist mapping `/api/v1/assistant/llm/<provider>/<subpath>` to the
+ * real provider inference URL so the proxy cannot be abused as an open SSRF relay.
+ */
+export function resolveAssistantUpstreamUrl(
+  path: string,
+  search: string,
+): { provider: AiProviderName; url: string } | null {
+  const match = path.match(/^\/api\/v1\/assistant\/llm\/(openai|anthropic|google|openrouter)\/(.+)$/)
+  if (!match) return null
+  const provider = match[1] as AiProviderName
+  const subpath = match[2]
+  if (subpath.includes('..') || subpath.includes('\\') || subpath.startsWith('/')) {
+    return null
+  }
+
+  switch (provider) {
+    case 'openrouter':
+      if (subpath !== 'chat/completions') return null
+      return { provider, url: 'https://openrouter.ai/api/v1/chat/completions' }
+    case 'openai':
+      if (subpath !== 'chat/completions' && subpath !== 'responses') return null
+      return { provider, url: `https://api.openai.com/v1/${subpath}` }
+    case 'anthropic':
+      if (subpath !== 'messages') return null
+      return { provider, url: 'https://api.anthropic.com/v1/messages' }
+    case 'google': {
+      if (!/^models\/[A-Za-z0-9._-]+:(streamGenerateContent|generateContent)$/.test(subpath)) {
+        return null
+      }
+      const incomingParams = new URLSearchParams(search)
+      const safeParams = new URLSearchParams()
+      if (incomingParams.get('alt') === 'sse') safeParams.set('alt', 'sse')
+      const qs = safeParams.toString()
+      return {
+        provider,
+        url: `https://generativelanguage.googleapis.com/v1beta/${subpath}${qs ? `?${qs}` : ''}`,
+      }
+    }
+  }
+}
+
+/**
+ * Authenticated streaming LLM proxy. Reads the org's Vault API key inside
+ * `api-v1` (the key never leaves the Edge Function) and streams the upstream
+ * AI provider response back to the SvelteKit assistant endpoint.
+ */
+export async function handleAssistantLlmProxy(
+  req: Request,
+  db: DatabaseClient,
+  path: string,
+  orgId: string,
+  role: MembershipRole,
+  requestId: string,
+): Promise<Response> {
+  if (req.method !== 'POST') {
+    throw new ApiError(405, 'METHOD_NOT_ALLOWED', 'Method not allowed for assistant LLM proxy')
+  }
+  void role
+
+  const reqUrl = new URL(req.url)
+  const resolved = resolveAssistantUpstreamUrl(path, reqUrl.search)
+  if (!resolved) {
+    throw new ApiError(404, 'NOT_FOUND', 'Unsupported assistant LLM route')
+  }
+
+  // Enforces active org membership + AI integration visibility via user-scoped RPC.
+  const active = await resolveActiveAiProvider(db, orgId)
+  if (active.provider !== resolved.provider) {
+    throw new ApiError(
+      409,
+      'CONFLICT',
+      `Active AI provider is ${active.provider}, not ${resolved.provider}`,
+    )
+  }
+
+  const service = serviceRoleClient()
+  const { data: creds, error: credError } = await service.rpc('read_ai_integration_credentials', {
+    p_org_id: orgId,
+    p_provider: resolved.provider,
+  })
+  if (credError) {
+    throw new ApiError(500, 'INTERNAL_ERROR', 'Could not read AI credentials')
+  }
+  const apiKey = creds && typeof creds === 'object' && !Array.isArray(creds)
+    ? (creds as Record<string, unknown>).api_key
+    : null
+  if (typeof apiKey !== 'string' || apiKey.trim() === '') {
+    throw new ApiError(409, 'CONFLICT', 'AI integration credentials are unavailable')
+  }
+  const trimmedKey = apiKey.trim()
+  if (shouldStubAiCompletion(trimmedKey)) {
+    throw new ApiError(409, 'CONFLICT', 'Test stub API keys cannot be sent to live AI providers')
+  }
+
+  const upstreamHeaders = new Headers({
+    'content-type': req.headers.get('content-type') || 'application/json',
+  })
+  const accept = req.headers.get('accept')
+  if (accept) upstreamHeaders.set('accept', accept)
+
+  switch (resolved.provider) {
+    case 'openai':
+      upstreamHeaders.set('authorization', `Bearer ${trimmedKey}`)
+      break
+    case 'openrouter':
+      upstreamHeaders.set('authorization', `Bearer ${trimmedKey}`)
+      upstreamHeaders.set('HTTP-Referer', 'https://headquarters.local')
+      upstreamHeaders.set('X-Title', 'Headquarters')
+      break
+    case 'anthropic': {
+      upstreamHeaders.set('x-api-key', trimmedKey)
+      upstreamHeaders.set(
+        'anthropic-version',
+        req.headers.get('anthropic-version') || '2023-06-01',
+      )
+      const beta = req.headers.get('anthropic-beta')
+      if (beta) upstreamHeaders.set('anthropic-beta', beta)
+      break
+    }
+    case 'google':
+      upstreamHeaders.set('x-goog-api-key', trimmedKey)
+      break
+  }
+
+  const bodyBytes = await req.arrayBuffer()
+  let upstreamResponse: Response
+  try {
+    upstreamResponse = await fetch(resolved.url, {
+      method: 'POST',
+      headers: upstreamHeaders,
+      body: bodyBytes,
+      signal: AbortSignal.timeout(120_000),
+    })
+  } catch (error) {
+    console.error('Assistant LLM proxy upstream error', {
+      request_id: requestId,
+      provider: resolved.provider,
+      error: error instanceof Error ? error.name : 'unknown',
+    })
+    throw new ApiError(502, 'UPSTREAM_ERROR', `${resolved.provider} did not respond`)
+  }
+
+  const responseHeaders = new Headers()
+  const contentType = upstreamResponse.headers.get('content-type')
+  if (contentType) responseHeaders.set('content-type', contentType)
+  responseHeaders.set('cache-control', 'no-cache, no-transform')
+  responseHeaders.set('x-accel-buffering', 'no')
+  responseHeaders.set('x-request-id', requestId)
+
+  return new Response(upstreamResponse.body, {
+    status: upstreamResponse.status,
+    statusText: upstreamResponse.statusText,
+    headers: responseHeaders,
+  })
 }
 
 export async function handleAssistantThreads(

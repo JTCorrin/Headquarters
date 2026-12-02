@@ -21,12 +21,12 @@
 	<Popover.Trigger>
 		{#snippet child({ props })}
 			<Button
-				{...props}
 				type="button"
 				variant="ghost"
 				size="sm"
 				class="h-8 gap-1.5 rounded-full px-2.5 text-xs text-muted-foreground hover:text-foreground"
 				data-testid="workspace-pages-toggle"
+				{...props}
 			>
 				<LayoutGridIcon class="size-3.5" />
 				<span class="hidden sm:inline">Pages</span>

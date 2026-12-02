@@ -16,7 +16,7 @@ import {
 	AssistantConfigError,
 	createLanguageModel,
 	isAssistantStubMode,
-	resolveOrgAiCredentials,
+	resolveOrgAiTransport,
 	resolveUpstreamBase
 } from '$lib/server/assistant/provider.js';
 import type { RequestHandler } from './$types.js';
@@ -208,9 +208,9 @@ export const POST: RequestHandler = async ({ request, locals, fetch: eventFetch 
 		return createStubResponse(messages, orgName);
 	}
 
-	let creds;
+	let aiTransport;
 	try {
-		creds = await resolveOrgAiCredentials({
+		aiTransport = await resolveOrgAiTransport({
 			accessToken,
 			orgId,
 			fetchImpl: eventFetch
@@ -219,11 +219,14 @@ export const POST: RequestHandler = async ({ request, locals, fetch: eventFetch 
 		if (error instanceof AssistantConfigError) {
 			return jsonError(error.status, error.code, error.message);
 		}
-		console.error('Assistant credential resolution failed', error);
+		console.error('Assistant provider resolution failed', error);
 		return jsonError(500, 'INTERNAL_ERROR', 'Could not initialize AI assistant');
 	}
 
-	if (/^sk-test-/i.test(creds.apiKey)) {
+	if (
+		(aiTransport.mode === 'direct' && /^sk-test-/i.test(aiTransport.apiKey)) ||
+		(aiTransport.mode === 'proxy' && aiTransport.stubMode)
+	) {
 		return createStubResponse(messages, orgName);
 	}
 
@@ -257,7 +260,7 @@ export const POST: RequestHandler = async ({ request, locals, fetch: eventFetch 
 			}
 		});
 		const tools = await mcpClient.tools();
-		const model = createLanguageModel(creds);
+		const model = createLanguageModel(aiTransport);
 		const modelMessages = await convertToModelMessages(messages);
 
 		const result = streamText({

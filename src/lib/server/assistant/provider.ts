@@ -9,11 +9,24 @@ import { resolveApiV1Upstream } from '$lib/auth/proxy.js';
 
 export type AssistantAiProvider = 'openai' | 'anthropic' | 'google' | 'openrouter';
 
-export interface ResolvedAiCredentials {
-	provider: AssistantAiProvider;
-	model: string;
-	apiKey: string;
-}
+export type ResolvedAiTransport =
+	| {
+			mode: 'direct';
+			provider: AssistantAiProvider;
+			model: string;
+			apiKey: string;
+	  }
+	| {
+			mode: 'proxy';
+			provider: AssistantAiProvider;
+			model: string;
+			baseURL: string;
+			accessToken: string;
+			orgId: string;
+			anonKey: string;
+			fetchImpl: typeof fetch;
+			stubMode: boolean;
+	  };
 
 const DEFAULT_MODELS: Record<AssistantAiProvider, string> = {
 	openai: 'gpt-4o-mini',
@@ -21,6 +34,12 @@ const DEFAULT_MODELS: Record<AssistantAiProvider, string> = {
 	google: 'gemini-2.0-flash',
 	openrouter: 'openai/gpt-4o-mini'
 };
+
+function isSupportedProvider(value: unknown): value is AssistantAiProvider {
+	return (
+		value === 'openai' || value === 'anthropic' || value === 'google' || value === 'openrouter'
+	);
+}
 
 export function isAssistantStubMode(): boolean {
 	const flag = (privateEnv.AI_COMPLETION_STUB ?? '').trim().toLowerCase();
@@ -39,19 +58,13 @@ export function resolveUpstreamBase(): string {
 	return upstream;
 }
 
-function readEnvFallbackCredentials(): ResolvedAiCredentials | null {
+function readEnvFallbackCredentials(): Extract<ResolvedAiTransport, { mode: 'direct' }> | null {
 	const rawProvider = (privateEnv.ASSISTANT_AI_PROVIDER ?? '').trim().toLowerCase();
 	const apiKey = (privateEnv.ASSISTANT_AI_API_KEY ?? '').trim();
 	if (!apiKey) return null;
-	const provider: AssistantAiProvider =
-		rawProvider === 'openai' ||
-		rawProvider === 'anthropic' ||
-		rawProvider === 'google' ||
-		rawProvider === 'openrouter'
-			? rawProvider
-			: 'openai';
+	const provider: AssistantAiProvider = isSupportedProvider(rawProvider) ? rawProvider : 'openai';
 	const model = (privateEnv.ASSISTANT_AI_MODEL ?? '').trim() || DEFAULT_MODELS[provider];
-	return { provider, model, apiKey };
+	return { mode: 'direct', provider, model, apiKey };
 }
 
 export class AssistantConfigError extends Error {
@@ -64,14 +77,34 @@ export class AssistantConfigError extends Error {
 	}
 }
 
-export async function resolveOrgAiCredentials(input: {
+export function createAssistantProxyFetch(options: {
+	accessToken: string;
+	orgId: string;
+	anonKey: string;
+	fetchImpl: typeof fetch;
+}): typeof fetch {
+	return (input: RequestInfo | URL, init?: RequestInit) => {
+		const headers = new Headers(init?.headers);
+		// Strip dummy SDK provider auth headers; api-v1 injects the real Vault key upstream.
+		headers.delete('x-api-key');
+		headers.delete('x-goog-api-key');
+		headers.set('authorization', `Bearer ${options.accessToken}`);
+		headers.set('x-org-id', options.orgId);
+		if (options.anonKey) headers.set('apikey', options.anonKey);
+		return options.fetchImpl(input, { ...init, headers });
+	};
+}
+
+export async function resolveOrgAiTransport(input: {
 	accessToken: string;
 	orgId: string;
 	fetchImpl: typeof fetch;
-}): Promise<ResolvedAiCredentials> {
+}): Promise<ResolvedAiTransport> {
 	const secret = (privateEnv.ASSISTANT_INTERNAL_SECRET ?? '').trim();
 	const upstream = resolveUpstreamBase();
+	const anonKey = (publicEnv.PUBLIC_SUPABASE_ANON_KEY ?? '').trim();
 
+	// 1. Optional direct credential broker when ASSISTANT_INTERNAL_SECRET is configured on both ends.
 	if (secret) {
 		const headers = new Headers({
 			'content-type': 'application/json',
@@ -79,8 +112,7 @@ export async function resolveOrgAiCredentials(input: {
 			'x-org-id': input.orgId,
 			'x-assistant-internal-secret': secret
 		});
-		const anon = (publicEnv.PUBLIC_SUPABASE_ANON_KEY ?? '').trim();
-		if (anon) headers.set('apikey', anon);
+		if (anonKey) headers.set('apikey', anonKey);
 
 		const response = await input.fetchImpl(`${upstream}/internal/ai-credentials`, {
 			method: 'POST',
@@ -92,35 +124,77 @@ export async function resolveOrgAiCredentials(input: {
 			const payload = (await response.json()) as {
 				data?: { provider?: string; model?: string; api_key?: string };
 			};
-			const provider = payload.data?.provider as AssistantAiProvider | undefined;
+			const provider = payload.data?.provider;
 			const apiKey = payload.data?.api_key?.trim();
-			if (
-				provider &&
-				['openai', 'anthropic', 'google', 'openrouter'].includes(provider) &&
-				apiKey
-			) {
+			if (isSupportedProvider(provider) && apiKey) {
 				return {
+					mode: 'direct',
 					provider,
 					model: payload.data?.model?.trim() || DEFAULT_MODELS[provider],
 					apiKey
 				};
 			}
-		} else if (response.status !== 409) {
-			const fallback = readEnvFallbackCredentials();
-			if (fallback) return fallback;
-			const errBody = (await response.json().catch(() => null)) as {
-				error?: { message?: string; code?: string };
-			} | null;
-			throw new AssistantConfigError(
-				response.status >= 400 && response.status < 500 ? response.status : 502,
-				errBody?.error?.code ?? 'AI_CREDENTIALS_ERROR',
-				errBody?.error?.message ?? 'Could not resolve AI provider credentials'
-			);
+		}
+		// If internal secret isn't matched on api-v1 yet (403) or unavailable, fall through to zero-config proxy.
+	}
+
+	// 2. Zero-config authenticated streaming proxy via api-v1 (API key stays inside Supabase Vault / api-v1).
+	const providerHeaders = new Headers({
+		accept: 'application/json',
+		authorization: `Bearer ${input.accessToken}`,
+		'x-org-id': input.orgId
+	});
+	if (anonKey) providerHeaders.set('apikey', anonKey);
+
+	const providerResponse = await input.fetchImpl(`${upstream}/assistant/provider`, {
+		method: 'GET',
+		headers: providerHeaders
+	});
+
+	if (providerResponse.ok) {
+		const payload = (await providerResponse.json()) as {
+			data?: { provider?: string; model?: string; stub_mode?: boolean };
+		};
+		const provider = payload.data?.provider;
+		if (isSupportedProvider(provider)) {
+			return {
+				mode: 'proxy',
+				provider,
+				model: payload.data?.model?.trim() || DEFAULT_MODELS[provider],
+				baseURL: `${upstream}/assistant/llm/${provider}`,
+				accessToken: input.accessToken,
+				orgId: input.orgId,
+				anonKey,
+				fetchImpl: input.fetchImpl,
+				stubMode: payload.data?.stub_mode === true
+			};
 		}
 	}
 
+	// 3. Optional single-tenant environment variable fallback.
 	const fallback = readEnvFallbackCredentials();
 	if (fallback) return fallback;
+
+	if (providerResponse.status === 404) {
+		throw new AssistantConfigError(
+			502,
+			'ASSISTANT_BACKEND_UPDATE_REQUIRED',
+			'The Supabase api-v1 Edge Function needs to be deployed with the latest assistant routes.'
+		);
+	}
+
+	if (providerResponse.status !== 409) {
+		const errBody = (await providerResponse.json().catch(() => null)) as {
+			error?: { message?: string; code?: string };
+		} | null;
+		throw new AssistantConfigError(
+			providerResponse.status >= 400 && providerResponse.status < 500
+				? providerResponse.status
+				: 502,
+			errBody?.error?.code ?? 'AI_PROVIDER_LOOKUP_FAILED',
+			errBody?.error?.message ?? 'Could not resolve AI provider for this organisation.'
+		);
+	}
 
 	throw new AssistantConfigError(
 		409,
@@ -129,31 +203,76 @@ export async function resolveOrgAiCredentials(input: {
 	);
 }
 
-export function createLanguageModel(creds: ResolvedAiCredentials): LanguageModel {
-	switch (creds.provider) {
+export function createLanguageModel(transport: ResolvedAiTransport): LanguageModel {
+	if (transport.mode === 'proxy') {
+		const proxyFetch = createAssistantProxyFetch({
+			accessToken: transport.accessToken,
+			orgId: transport.orgId,
+			anonKey: transport.anonKey,
+			fetchImpl: transport.fetchImpl
+		});
+
+		switch (transport.provider) {
+			case 'openai': {
+				const openai = createOpenAI({
+					apiKey: 'proxy',
+					baseURL: transport.baseURL,
+					fetch: proxyFetch
+				});
+				return openai.chat(transport.model);
+			}
+			case 'anthropic': {
+				const anthropic = createAnthropic({
+					apiKey: 'proxy',
+					baseURL: transport.baseURL,
+					fetch: proxyFetch
+				});
+				return anthropic(transport.model);
+			}
+			case 'google': {
+				const google = createGoogleGenerativeAI({
+					apiKey: 'proxy',
+					baseURL: transport.baseURL,
+					fetch: proxyFetch
+				});
+				return google(transport.model);
+			}
+			case 'openrouter': {
+				const openrouter = createOpenAICompatible({
+					name: 'openrouter',
+					baseURL: transport.baseURL,
+					apiKey: 'proxy',
+					fetch: proxyFetch
+				});
+				return openrouter.chatModel(transport.model);
+			}
+		}
+	}
+
+	switch (transport.provider) {
 		case 'openai': {
-			const openai = createOpenAI({ apiKey: creds.apiKey });
-			return openai(creds.model);
+			const openai = createOpenAI({ apiKey: transport.apiKey });
+			return openai.chat(transport.model);
 		}
 		case 'anthropic': {
-			const anthropic = createAnthropic({ apiKey: creds.apiKey });
-			return anthropic(creds.model);
+			const anthropic = createAnthropic({ apiKey: transport.apiKey });
+			return anthropic(transport.model);
 		}
 		case 'google': {
-			const google = createGoogleGenerativeAI({ apiKey: creds.apiKey });
-			return google(creds.model);
+			const google = createGoogleGenerativeAI({ apiKey: transport.apiKey });
+			return google(transport.model);
 		}
 		case 'openrouter': {
 			const openrouter = createOpenAICompatible({
 				name: 'openrouter',
 				baseURL: 'https://openrouter.ai/api/v1',
-				apiKey: creds.apiKey,
+				apiKey: transport.apiKey,
 				headers: {
 					'HTTP-Referer': 'https://headquarters.local',
 					'X-Title': 'Headquarters'
 				}
 			});
-			return openrouter.chatModel(creds.model);
+			return openrouter.chatModel(transport.model);
 		}
 	}
 }
