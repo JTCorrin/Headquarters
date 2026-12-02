@@ -1782,6 +1782,10 @@ export interface ApiOrgInvoiceEmailAccount {
 	status: 'pending' | 'active' | 'error' | 'disabled';
 	subject_template: string;
 	body_template: string;
+	copy_enabled?: boolean;
+	copy_recipients?: string[];
+	copy_subject_template?: string;
+	copy_body_template?: string;
 	credentials_configured: boolean;
 	credentials_updated_at: string | null;
 	last_tested_at: string | null;
@@ -1804,6 +1808,10 @@ export interface ApiOrgInvoiceEmailPutBody {
 	password?: string | null;
 	subject_template?: string | null;
 	body_template?: string | null;
+	copy_enabled?: boolean;
+	copy_recipients?: string[];
+	copy_subject_template?: string | null;
+	copy_body_template?: string | null;
 }
 
 export interface ApiOrgInvoiceEmailTestResult {

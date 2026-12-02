@@ -326,10 +326,103 @@
 		/>
 		<p class="text-xs text-muted-foreground" data-testid="org-invoice-email-placeholders-hint">
 			Placeholders: <code>{'{{invoice_number}}'}</code>, <code>{'{{client_name}}'}</code>,
-			<code>{'{{total}}'}</code>, <code>{'{{due_on}}'}</code>, <code>{'{{org_name}}'}</code>
+			<code>{'{{total}}'}</code>, <code>{'{{issue_on}}'}</code>, <code>{'{{due_on}}'}</code>,
+			<code>{'{{org_name}}'}</code>
 		</p>
 		{#if $errors.bodyTemplate}
 			<p class="text-xs text-destructive">{$errors.bodyTemplate}</p>
+		{/if}
+	</div>
+
+	<div
+		class="space-y-4 rounded-3xl border border-border/80 bg-muted/20 p-4"
+		data-testid="org-invoice-email-copy-section"
+	>
+		<div class="space-y-1">
+			<h3 class="text-sm font-semibold tracking-tight">
+				Automatic third-party copy (e.g. Accountant)
+			</h3>
+			<p class="text-xs text-muted-foreground">
+				Automatically send a separate email with the invoice PDF attached whenever an invoice is
+				emailed manually or via recurring auto-send (not on status-only "Mark as sent"). Clients
+				will never see these recipients.
+			</p>
+		</div>
+
+		<label
+			class="flex cursor-pointer items-center gap-2.5 text-sm font-medium"
+			for="org-invoice-email-copy-enabled"
+		>
+			<input
+				id="org-invoice-email-copy-enabled"
+				name="copyEnabled"
+				type="checkbox"
+				class="size-4 rounded border-border accent-primary"
+				bind:checked={$formData.copyEnabled}
+				disabled={fieldsDisabled}
+				data-testid="org-invoice-email-copy-enabled"
+			/>
+			<span>Send a separate copy of emailed invoices to a third party</span>
+		</label>
+
+		<div class="space-y-2">
+			<Label for="org-invoice-email-copy-recipients">Copy recipient email(s)</Label>
+			<Input
+				id="org-invoice-email-copy-recipients"
+				name="copyRecipientsText"
+				type="text"
+				placeholder="invoices@accountant.co.uk"
+				bind:value={$formData.copyRecipientsText}
+				disabled={fieldsDisabled}
+				data-testid="org-invoice-email-copy-recipients"
+			/>
+			<p class="text-xs text-muted-foreground">
+				Enter one email address or up to 5 comma-separated addresses (e.g. your accountant or
+				bookkeeping inbox).
+			</p>
+			{#if $errors.copyRecipientsText}
+				<p class="text-xs text-destructive" data-testid="org-invoice-email-copy-recipients-error">
+					{$errors.copyRecipientsText}
+				</p>
+			{/if}
+		</div>
+
+		{#if $formData.copyEnabled}
+			<div class="space-y-4 pt-1">
+				<div class="space-y-2">
+					<Label for="org-invoice-email-copy-subject">Copy subject template</Label>
+					<Input
+						id="org-invoice-email-copy-subject"
+						name="copySubjectTemplate"
+						bind:value={$formData.copySubjectTemplate}
+						disabled={fieldsDisabled}
+						data-testid="org-invoice-email-copy-subject"
+					/>
+					{#if $errors.copySubjectTemplate}
+						<p class="text-xs text-destructive">{$errors.copySubjectTemplate}</p>
+					{/if}
+				</div>
+
+				<div class="space-y-2">
+					<Label for="org-invoice-email-copy-body">Copy body template</Label>
+					<Textarea
+						id="org-invoice-email-copy-body"
+						name="copyBodyTemplate"
+						rows={5}
+						bind:value={$formData.copyBodyTemplate}
+						disabled={fieldsDisabled}
+						data-testid="org-invoice-email-copy-body"
+					/>
+					<p class="text-xs text-muted-foreground">
+						Placeholders: <code>{'{{invoice_number}}'}</code>, <code>{'{{client_name}}'}</code>,
+						<code>{'{{total}}'}</code>, <code>{'{{issue_on}}'}</code>, <code>{'{{due_on}}'}</code>,
+						<code>{'{{org_name}}'}</code>
+					</p>
+					{#if $errors.copyBodyTemplate}
+						<p class="text-xs text-destructive">{$errors.copyBodyTemplate}</p>
+					{/if}
+				</div>
+			</div>
 		{/if}
 	</div>
 

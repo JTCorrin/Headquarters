@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import type { SuperForm } from 'sveltekit-superforms';
 	import type {
 		MembershipRole,
@@ -257,6 +258,25 @@
 						</ul>
 					{/if}
 				</section>
+
+				{#if canEdit}
+					<section
+						class="rounded-3xl border border-border/80 bg-muted/20 px-4 py-3 text-sm"
+						data-testid="org-config-invoice-email-hint"
+					>
+						<p class="font-medium text-foreground">Invoice email & automatic accountant copies</p>
+						<p class="mt-0.5 text-xs text-muted-foreground">
+							Configure organisation invoice SMTP and automatic separate third-party invoice copy
+							delivery under
+							<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
+							<a
+								class="font-medium text-foreground underline underline-offset-2"
+								href="{resolve('/org/integrations')}#invoice-email"
+								>Organisation → Integrations → Invoice email</a
+							>.
+						</p>
+					</section>
+				{/if}
 
 				{#if preferencesForm}
 					<section class="space-y-4" data-testid="personal-theme-section">

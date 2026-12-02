@@ -365,12 +365,13 @@
 					</div>
 				</section>
 
-				<section class="space-y-4" data-testid="org-invoice-email-section">
+				<section class="scroll-mt-6 space-y-4" id="invoice-email" data-testid="org-invoice-email-section">
 					<div>
 						<h2 class="text-lg font-semibold tracking-tight">Invoice email</h2>
 						<p class="text-sm text-muted-foreground">
-							Organisation SMTP used for recurring invoice auto-send. Your personal mailbox stays
-							under
+							Organisation SMTP used for sending invoices, recurring auto-send, and automatic
+							third-party (e.g. accountant) invoice copies. Your personal mailbox stays under
+							<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
 							<a class="underline underline-offset-2" href="{resolve('/settings')}#mail"
 								>My settings → Mail</a
 							>.
@@ -404,6 +405,11 @@
 									· last tested {invoiceEmailAccount.last_tested_at}
 								{/if}
 							</p>
+							{#if invoiceEmailAccount.copy_enabled && invoiceEmailAccount.copy_recipients.length > 0}
+								<p class="text-sm text-muted-foreground" data-testid="org-invoice-email-copy-summary">
+									Third-party copy: {invoiceEmailAccount.copy_recipients.join(', ')}
+								</p>
+							{/if}
 							{#if invoiceEmailAccount.last_error_message || invoiceEmailAccount.last_error_code}
 								<p class="text-sm text-destructive">
 									{invoiceEmailAccount.last_error_message ?? invoiceEmailAccount.last_error_code}

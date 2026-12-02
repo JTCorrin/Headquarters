@@ -25,6 +25,8 @@
 	} from '$lib/schemas/integration.js';
 	import { canAccessOrgConfigRoutes, type MembershipRole } from '$lib/schemas/organisation.js';
 	import {
+		DEFAULT_COPY_BODY,
+		DEFAULT_COPY_SUBJECT,
 		emptyOrgInvoiceEmailFormData,
 		orgInvoiceEmailFormFromResource,
 		orgInvoiceEmailFormSchema,
@@ -128,6 +130,10 @@
 			status: account.status,
 			subject_template: account.subject_template,
 			body_template: account.body_template,
+			copy_enabled: account.copy_enabled === true,
+			copy_recipients: Array.isArray(account.copy_recipients) ? account.copy_recipients : [],
+			copy_subject_template: account.copy_subject_template ?? DEFAULT_COPY_SUBJECT,
+			copy_body_template: account.copy_body_template ?? DEFAULT_COPY_BODY,
 			credentials_configured: account.credentials_configured,
 			credentials_updated_at: account.credentials_updated_at,
 			last_tested_at: account.last_tested_at,
