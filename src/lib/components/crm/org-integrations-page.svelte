@@ -16,6 +16,13 @@
 		type AiPromptKey,
 		type AiProvider
 	} from '$lib/schemas/integration.js';
+	import {
+		canMutateAgentEmail,
+		type OrgAgentEmailAccountResource,
+		type OrgAgentEmailActionFeedback,
+		type OrgAgentEmailFormData,
+		type OrgAgentEmailRunResource
+	} from '$lib/schemas/org-agent-email.js';
 	import type {
 		OrgInvoiceEmailAccountResource,
 		OrgInvoiceEmailFormData,
@@ -27,6 +34,7 @@
 	import ResourceStateBanner, { type ResourceViewState } from './resource-state-banner.svelte';
 	import StatusBadge from './status-badge.svelte';
 	import AiProviderConnectDrawer from './ai-provider-connect-drawer.svelte';
+	import OrgAgentEmailForm from './org-agent-email-form.svelte';
 	import OrgInvoiceEmailForm from './org-invoice-email-form.svelte';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { Label } from '$lib/components/ui/label/index.js';
@@ -48,6 +56,9 @@
 		promptDefaults?: AiPromptsFormState;
 		promptsBusy?: boolean;
 		promptsError?: string | null;
+		agentEmailAccount?: OrgAgentEmailAccountResource | null;
+		agentEmailForm?: SuperForm<OrgAgentEmailFormData> | null;
+		agentEmailRuns?: OrgAgentEmailRunResource[];
 		invoiceEmailAccount?: OrgInvoiceEmailAccountResource | null;
 		invoiceEmailForm?: SuperForm<OrgInvoiceEmailFormData> | null;
 		viewState?: ResourceViewState;
@@ -62,6 +73,18 @@
 			model: string
 		) => boolean | void | Promise<boolean | void>;
 		onSavePrompts?: (prompts: AiPromptsFormState) => boolean | void | Promise<boolean | void>;
+		onAgentEmailSubmit?: () => boolean | void | Promise<boolean | void>;
+		onAgentEmailTest?: () =>
+			| OrgAgentEmailActionFeedback
+			| false
+			| void
+			| Promise<OrgAgentEmailActionFeedback | false | void>;
+		onAgentEmailSync?: () =>
+			| OrgAgentEmailActionFeedback
+			| false
+			| void
+			| Promise<OrgAgentEmailActionFeedback | false | void>;
+		onAgentEmailDisconnect?: () => boolean | void | Promise<boolean | void>;
 		onInvoiceEmailSubmit?: () => boolean | void | Promise<boolean | void>;
 		onInvoiceEmailTest?: () =>
 			| OrgInvoiceEmailTestFeedback
@@ -83,6 +106,9 @@
 		promptDefaults = { ...DEFAULT_AI_PROMPTS },
 		promptsBusy = false,
 		promptsError = null,
+		agentEmailAccount = null,
+		agentEmailForm = null,
+		agentEmailRuns = [],
 		invoiceEmailAccount = null,
 		invoiceEmailForm = null,
 		viewState = { kind: 'ready' },
@@ -94,12 +120,17 @@
 		onDisconnect,
 		onSelectModel,
 		onSavePrompts,
+		onAgentEmailSubmit,
+		onAgentEmailTest,
+		onAgentEmailSync,
+		onAgentEmailDisconnect,
 		onInvoiceEmailSubmit,
 		onInvoiceEmailTest,
 		onInvoiceEmailDisconnect
 	}: OrgIntegrationsPageProps = $props();
 
 	const canEdit = $derived(canMutateIntegrations(role));
+	const canEditAgentEmail = $derived(canMutateAgentEmail(role));
 	const showContent = $derived(
 		viewState.kind === 'ready' || viewState.kind === 'empty' || viewState.kind === 'conflict'
 	);
@@ -363,6 +394,54 @@
 							</div>
 						{/each}
 					</div>
+				</section>
+
+				<section
+					class="scroll-mt-6 space-y-4"
+					id="agent-email"
+					data-testid="org-agent-email-section"
+				>
+					<div>
+						<h2 class="text-lg font-semibold tracking-tight">Agent email</h2>
+						<p class="text-sm text-muted-foreground">
+							Give the Headquarters AI Agent its own email mailbox so users can ask the assistant to
+							email colleagues or themselves, and optionally let verified organisation members email
+							the agent for automated replies.
+							{#if !canEditAgentEmail}
+								Read-only for your role.
+							{/if}
+						</p>
+					</div>
+
+					{#if canEditAgentEmail && agentEmailForm}
+						<OrgAgentEmailForm
+							form={agentEmailForm}
+							account={agentEmailAccount}
+							runs={agentEmailRuns}
+							canEdit={canEditAgentEmail}
+							onValidSubmit={onAgentEmailSubmit}
+							onTest={onAgentEmailTest}
+							onSync={onAgentEmailSync}
+							onDisconnect={onAgentEmailDisconnect}
+						/>
+					{:else if agentEmailAccount}
+						<div
+							class="space-y-1 rounded-3xl border px-4 py-3"
+							data-testid="org-agent-email-readonly"
+						>
+							<p class="font-medium">{agentEmailAccount.email_address}</p>
+							<p class="text-sm text-muted-foreground">
+								Status: {agentEmailAccount.status}
+								{#if agentEmailAccount.inbound_enabled}
+									· inbound reactions enabled
+								{/if}
+							</p>
+						</div>
+					{:else}
+						<p class="text-sm text-muted-foreground" data-testid="org-agent-email-not-configured">
+							Not configured
+						</p>
+					{/if}
 				</section>
 
 				<section

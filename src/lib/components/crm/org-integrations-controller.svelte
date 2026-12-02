@@ -11,7 +11,11 @@
 		toAiIntegrationResource,
 		toOrgMembershipSummary
 	} from '$lib/api/v1/mappers.js';
-	import type { ApiOrgInvoiceEmailAccount } from '$lib/api/v1/types.js';
+	import type {
+		ApiOrgAgentEmailAccount,
+		ApiOrgAgentEmailRun,
+		ApiOrgInvoiceEmailAccount
+	} from '$lib/api/v1/types.js';
 	import { appNavGroups } from '$lib/org/nav.js';
 	import type { OrgSession } from '$lib/org/session.svelte.js';
 	import {
@@ -24,6 +28,16 @@
 		type AiProvider
 	} from '$lib/schemas/integration.js';
 	import { canAccessOrgConfigRoutes, type MembershipRole } from '$lib/schemas/organisation.js';
+	import {
+		canMutateAgentEmail,
+		emptyOrgAgentEmailFormData,
+		orgAgentEmailFormFromResource,
+		orgAgentEmailFormSchema,
+		toOrgAgentEmailPutBody,
+		type OrgAgentEmailAccountResource,
+		type OrgAgentEmailActionFeedback,
+		type OrgAgentEmailRunResource
+	} from '$lib/schemas/org-agent-email.js';
 	import {
 		DEFAULT_COPY_BODY,
 		DEFAULT_COPY_SUBJECT,
@@ -66,10 +80,23 @@
 	let promptsBusy = $state(false);
 	let promptsError = $state<string | null>(null);
 	let connectError = $state<string | null>(null);
+	let agentEmailAccount = $state<OrgAgentEmailAccountResource | null>(null);
+	let agentEmailRuns = $state<OrgAgentEmailRunResource[]>([]);
 	let invoiceEmailAccount = $state<OrgInvoiceEmailAccountResource | null>(null);
 	let switchError = $state<string | null>(null);
 	let createError = $state<string | null>(null);
 	let busy = $state(false);
+
+	const agentEmailForm = superForm(
+		defaults(emptyOrgAgentEmailFormData('custom'), zod4(orgAgentEmailFormSchema)),
+		{
+			validators: zod4(orgAgentEmailFormSchema),
+			SPA: true,
+			warnings: { duplicateId: false },
+			applyAction: false,
+			resetForm: false
+		}
+	);
 
 	const invoiceEmailForm = superForm(
 		defaults(emptyOrgInvoiceEmailFormData('custom'), zod4(orgInvoiceEmailFormSchema)),
@@ -112,6 +139,21 @@
 
 	function isStale(epoch: RequestEpoch): boolean {
 		return epoch.orgId !== liveEpoch.orgId || epoch.generation !== liveEpoch.generation;
+	}
+
+	function toOrgAgentEmailAccountResource(
+		account: ApiOrgAgentEmailAccount
+	): OrgAgentEmailAccountResource {
+		return { ...account };
+	}
+
+	function toOrgAgentEmailRunResource(run: ApiOrgAgentEmailRun): OrgAgentEmailRunResource {
+		return { ...run };
+	}
+
+	function applyAgentEmailFormFromServer(account: OrgAgentEmailAccountResource | null) {
+		agentEmailForm.form.set(orgAgentEmailFormFromResource(account));
+		agentEmailForm.errors.clear();
 	}
 
 	function toOrgInvoiceEmailAccountResource(
@@ -220,18 +262,21 @@
 
 			const currentRole = (roleFromMemberships(session.memberships, session.selectedOrgId) ??
 				'member') as MembershipRole;
-			if (!canAccessOrgConfigRoutes(currentRole)) {
+			const canViewPage = canAccessOrgConfigRoutes(currentRole) || canMutateAgentEmail(currentRole);
+			if (!canViewPage) {
 				viewState = {
 					kind: 'forbidden',
-					message: 'Organisation Integrations are available to Owners only.'
+					message: 'Organisation Integrations are available to Owners and Admins only.'
 				};
 				return;
 			}
 
-			const [rows, promptBundle, invoiceEmail] = await Promise.all([
+			const [rows, promptBundle, invoiceEmail, agentEmail, agentRuns] = await Promise.all([
 				api.integrations.list(),
 				api.integrations.getAiPrompts(),
-				api.orgInvoiceEmail.get()
+				api.orgInvoiceEmail.get(),
+				api.orgAgentEmail.get(),
+				canMutateAgentEmail(currentRole) ? api.orgAgentEmail.listRuns(20) : Promise.resolve([])
 			]);
 			if (isStale(epoch)) return;
 			const mapped = rows.map(toAiIntegrationResource);
@@ -249,10 +294,15 @@
 			promptDefaults = { ...DEFAULT_AI_PROMPTS, ...promptBundle.defaults };
 			prompts = { ...promptDefaults, ...promptBundle.effective };
 			promptsError = null;
+			agentEmailAccount = agentEmail ? toOrgAgentEmailAccountResource(agentEmail) : null;
+			agentEmailRuns = agentRuns.map(toOrgAgentEmailRunResource);
+			applyAgentEmailFormFromServer(agentEmailAccount);
 			invoiceEmailAccount = invoiceEmail ? toOrgInvoiceEmailAccountResource(invoiceEmail) : null;
 			applyInvoiceEmailFormFromServer(invoiceEmailAccount);
 			viewState = { kind: 'ready' };
-			void loadConnectedModelCatalogs(integrations, epoch);
+			if (canAccessOrgConfigRoutes(currentRole)) {
+				void loadConnectedModelCatalogs(integrations, epoch);
+			}
 		} catch (error) {
 			if (isStale(epoch)) return;
 			if (isApiClientError(error) && (error.status === 404 || error.code === 'NOT_FOUND')) {
@@ -462,10 +512,124 @@
 		}
 	}
 
+	async function onAgentEmailSubmit(): Promise<boolean | void> {
+		const epoch = captureEpoch();
+		const values = get(agentEmailForm.form);
+		if (!agentEmailAccount?.smtp_credentials_configured && values.smtpPassword.length === 0) {
+			agentEmailForm.errors.update((current) => ({
+				...current,
+				smtpPassword: ['SMTP password is required when connecting agent email']
+			}));
+			return false;
+		}
+		try {
+			const saved = await api.orgAgentEmail.put(toOrgAgentEmailPutBody(values));
+			if (isStale(epoch)) {
+				void loadAll();
+				return false;
+			}
+			agentEmailAccount = toOrgAgentEmailAccountResource(saved);
+			applyAgentEmailFormFromServer(agentEmailAccount);
+			viewState = { kind: 'ready' };
+		} catch (error) {
+			if (isStale(epoch)) {
+				void loadAll();
+				return false;
+			}
+			viewState = {
+				kind: 'validation',
+				message: userMessage(error, 'Could not save agent email settings.')
+			};
+			return false;
+		}
+	}
+
+	async function onAgentEmailTest(): Promise<OrgAgentEmailActionFeedback | false> {
+		const epoch = captureEpoch();
+		try {
+			const result = await api.orgAgentEmail.test();
+			if (isStale(epoch)) return false;
+			if (result.account) {
+				agentEmailAccount = toOrgAgentEmailAccountResource(result.account);
+			} else {
+				void loadAll();
+			}
+			return {
+				ok: result.ok,
+				message:
+					result.message?.trim() ||
+					result.error_code ||
+					(result.ok ? 'Connection verified.' : 'Agent email test failed.')
+			};
+		} catch (error) {
+			if (isStale(epoch)) return false;
+			return {
+				ok: false,
+				message: userMessage(error, 'Agent email test failed.')
+			};
+		}
+	}
+
+	async function onAgentEmailSync(): Promise<OrgAgentEmailActionFeedback | false> {
+		const epoch = captureEpoch();
+		try {
+			const result = await api.orgAgentEmail.sync();
+			if (isStale(epoch)) return false;
+			const runs = await api.orgAgentEmail.listRuns(20);
+			if (!isStale(epoch)) {
+				agentEmailRuns = runs.map(toOrgAgentEmailRunResource);
+			}
+			if (result.error_message || result.error_code) {
+				return {
+					ok: false,
+					message: result.error_message || `Sync failed (${result.error_code}).`
+				};
+			}
+			return {
+				ok: true,
+				message: `Checked inbox: ${result.scanned} scanned, ${result.replied} replied, ${result.ignored} ignored.`
+			};
+		} catch (error) {
+			if (isStale(epoch)) return false;
+			return {
+				ok: false,
+				message: userMessage(error, 'Could not sync agent inbox.')
+			};
+		}
+	}
+
+	async function onAgentEmailDisconnect(): Promise<boolean | void> {
+		const epoch = captureEpoch();
+		try {
+			await api.orgAgentEmail.disconnect();
+			if (isStale(epoch)) {
+				void loadAll();
+				return false;
+			}
+			agentEmailAccount = null;
+			agentEmailRuns = [];
+			applyAgentEmailFormFromServer(null);
+			viewState = { kind: 'ready' };
+		} catch (error) {
+			if (isStale(epoch)) {
+				void loadAll();
+				return false;
+			}
+			viewState = {
+				kind: 'validation',
+				message: userMessage(error, 'Could not disconnect agent email.')
+			};
+			return false;
+		}
+	}
+
 	function onSwitchOrg(orgId: string) {
 		switchError = null;
 		busy = true;
 		integrations = [];
+		agentEmailAccount = null;
+		agentEmailRuns = [];
+		applyAgentEmailFormFromServer(null);
 		invoiceEmailAccount = null;
 		applyInvoiceEmailFormFromServer(null);
 		viewState = { kind: 'loading' };
@@ -494,10 +658,10 @@
 			{onSwitchOrg}
 			{onLogout}
 		>
-			{#if !canAccessOrgConfigRoutes(role)}
+			{#if !canAccessOrgConfigRoutes(role) && !canMutateAgentEmail(role)}
 				<div class="space-y-3 p-6" data-testid="org-integrations-forbidden">
 					<p class="text-sm text-destructive" role="alert">
-						Organisation Integrations are available to Owners only.
+						Organisation Integrations are available to Owners and Admins only.
 					</p>
 					<a class="text-sm font-medium underline underline-offset-2" href={resolve('/settings')}
 						>Open My settings</a
@@ -516,6 +680,9 @@
 					{promptDefaults}
 					{promptsBusy}
 					{promptsError}
+					{agentEmailAccount}
+					{agentEmailForm}
+					{agentEmailRuns}
 					{invoiceEmailAccount}
 					{invoiceEmailForm}
 					{viewState}
@@ -525,6 +692,10 @@
 					{onDisconnect}
 					{onSelectModel}
 					{onSavePrompts}
+					{onAgentEmailSubmit}
+					{onAgentEmailTest}
+					{onAgentEmailSync}
+					{onAgentEmailDisconnect}
 					{onInvoiceEmailSubmit}
 					{onInvoiceEmailTest}
 					{onInvoiceEmailDisconnect}

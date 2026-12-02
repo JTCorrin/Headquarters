@@ -23,6 +23,7 @@ import { createOrgMembersEndpoints } from './endpoints/org-members.js';
 import { createDashboardEndpoints } from './endpoints/dashboard.js';
 import { createOrganisationAccessEndpoints } from './endpoints/organisation-access.js';
 import { createOrganisationConfigEndpoints } from './endpoints/organisation-config.js';
+import { createOrgAgentEmailEndpoints } from './endpoints/org-agent-email.js';
 import { createOrgInvoiceEmailEndpoints } from './endpoints/org-invoice-email.js';
 import { createOrganisationsEndpoints } from './endpoints/organisations.js';
 import { createPaymentsEndpoints } from './endpoints/payments.js';
@@ -60,6 +61,7 @@ import type {
 	NotificationsEndpoints,
 	MeetingsEndpoints,
 	OrganisationConfigEndpoints,
+	OrgAgentEmailEndpoints,
 	OrgInvoiceEmailEndpoints,
 	OrganisationAccessEndpoints,
 	OrganisationsEndpoints,
@@ -103,6 +105,7 @@ export interface ApiV1Client {
 	dashboard: DashboardEndpoints;
 	organisationAccess: OrganisationAccessEndpoints;
 	organisationConfig: OrganisationConfigEndpoints;
+	orgAgentEmail: OrgAgentEmailEndpoints;
 	orgInvoiceEmail: OrgInvoiceEmailEndpoints;
 	taxRates: TaxRatesEndpoints;
 	profilePreferences: ProfilePreferencesEndpoints;
@@ -287,6 +290,7 @@ export function createApiV1Client(options: ApiV1ClientOptions = {}): ApiV1Client
 		dashboard: createDashboardEndpoints(request),
 		organisationAccess: createOrganisationAccessEndpoints(request),
 		organisationConfig: createOrganisationConfigEndpoints(request),
+		orgAgentEmail: createOrgAgentEmailEndpoints(request),
 		orgInvoiceEmail: createOrgInvoiceEmailEndpoints(request),
 		taxRates: createTaxRatesEndpoints(request),
 		profilePreferences: createProfilePreferencesEndpoints(request),

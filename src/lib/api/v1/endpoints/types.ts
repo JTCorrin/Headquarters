@@ -134,6 +134,11 @@ import type {
 	ApiMailboxSyncIntervalPatchResult,
 	ApiMailboxSyncResult,
 	ApiMailboxTestResult,
+	ApiOrgAgentEmailAccount,
+	ApiOrgAgentEmailPutBody,
+	ApiOrgAgentEmailRun,
+	ApiOrgAgentEmailSyncResult,
+	ApiOrgAgentEmailTestResult,
 	ApiOrgInvoiceEmailAccount,
 	ApiOrgInvoiceEmailPutBody,
 	ApiOrgInvoiceEmailTestResult,
@@ -264,6 +269,15 @@ export interface OrgInvoiceEmailEndpoints {
 	get(signal?: AbortSignal): Promise<ApiOrgInvoiceEmailAccount | null>;
 	put(body: ApiOrgInvoiceEmailPutBody, signal?: AbortSignal): Promise<ApiOrgInvoiceEmailAccount>;
 	test(signal?: AbortSignal): Promise<ApiOrgInvoiceEmailTestResult>;
+	disconnect(signal?: AbortSignal): Promise<void>;
+}
+
+export interface OrgAgentEmailEndpoints {
+	get(signal?: AbortSignal): Promise<ApiOrgAgentEmailAccount | null>;
+	put(body: ApiOrgAgentEmailPutBody, signal?: AbortSignal): Promise<ApiOrgAgentEmailAccount>;
+	test(signal?: AbortSignal): Promise<ApiOrgAgentEmailTestResult>;
+	sync(signal?: AbortSignal): Promise<ApiOrgAgentEmailSyncResult>;
+	listRuns(limit?: number, signal?: AbortSignal): Promise<ApiOrgAgentEmailRun[]>;
 	disconnect(signal?: AbortSignal): Promise<void>;
 }
 

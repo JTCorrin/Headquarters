@@ -1820,6 +1820,97 @@ export interface ApiOrgInvoiceEmailTestResult {
 	message?: string | null;
 }
 
+export interface ApiOrgAgentEmailAccount {
+	id: string;
+	org_id: string;
+	email_address: string;
+	display_name: string | null;
+	reply_to: string | null;
+	smtp_host: string;
+	smtp_port: number;
+	smtp_security: 'tls' | 'starttls' | 'none';
+	smtp_username: string;
+	smtp_credentials_configured: boolean;
+	inbound_enabled: boolean;
+	imap_host: string | null;
+	imap_port: number | null;
+	imap_security: 'tls' | 'starttls' | 'none';
+	imap_username: string | null;
+	imap_credentials_configured: boolean;
+	imap_has_separate_password: boolean;
+	sync_interval_minutes: number;
+	inbound_instructions: string | null;
+	status: 'pending' | 'active' | 'error' | 'disabled';
+	last_tested_at: string | null;
+	last_error_code: string | null;
+	last_error_message: string | null;
+	credentials_updated_at: string | null;
+	last_synced_at: string | null;
+	last_sync_error_code: string | null;
+	last_sync_error_message: string | null;
+	version: number;
+	created_at?: string;
+	updated_at?: string;
+}
+
+export interface ApiOrgAgentEmailPutBody {
+	email_address: string;
+	display_name?: string | null;
+	reply_to?: string | null;
+	smtp_host: string;
+	smtp_port: number;
+	smtp_security: 'tls' | 'starttls' | 'none';
+	smtp_username: string;
+	smtp_password?: string | null;
+	inbound_enabled: boolean;
+	imap_host?: string | null;
+	imap_port?: number | null;
+	imap_security?: 'tls' | 'starttls' | 'none';
+	imap_username?: string | null;
+	imap_password?: string | null;
+	sync_interval_minutes?: number;
+	inbound_instructions?: string | null;
+}
+
+export interface ApiOrgAgentEmailTestResult {
+	ok: boolean;
+	smtp_ok: boolean;
+	imap_ok: boolean | null;
+	error_code: string | null;
+	message: string;
+	account?: ApiOrgAgentEmailAccount;
+}
+
+export interface ApiOrgAgentEmailSyncResult {
+	claimed: boolean;
+	scanned: number;
+	replied: number;
+	ignored: number;
+	failed: number;
+	error_code: string | null;
+	error_message: string | null;
+}
+
+export interface ApiOrgAgentEmailRun {
+	id: string;
+	org_id: string;
+	account_id: string;
+	direction: 'inbound' | 'outbound';
+	sender_email: string | null;
+	recipient_emails: string[];
+	matched_membership_id: string | null;
+	matched_role: string | null;
+	subject: string | null;
+	status: 'processing' | 'replied' | 'sent' | 'ignored' | 'failed';
+	ignore_reason: string | null;
+	tool_calls_used: string[];
+	blocked_tools: string[];
+	assistant_thread_id: string | null;
+	error_message: string | null;
+	created_at: string;
+	completed_at: string | null;
+}
+
 /** Result of `POST /api/v1/me/mailbox/sync`. */
 export interface ApiMailboxSyncResult {
 	ok: boolean;

@@ -17,6 +17,12 @@ export function appNavGroups(activeLabel?: string, role: MembershipRole = 'owner
 			{ label: 'Config', href: '/org/config', active: mark('Config') },
 			{ label: 'Integrations', href: '/org/integrations', active: mark('Integrations') }
 		);
+	} else if (role === 'admin') {
+		organisationItems.push({
+			label: 'Integrations',
+			href: '/org/integrations',
+			active: mark('Integrations')
+		});
 	}
 	if (canAccessApiKeys(role)) {
 		organisationItems.push({
