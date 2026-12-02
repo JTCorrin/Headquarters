@@ -29,6 +29,8 @@ type DeliveryResult = {
   error_code?: string;
   error_message?: string;
   recipients?: string[];
+  copy_recipients?: string[];
+  copy_failed?: Array<{ recipient: string; code: string; message: string }>;
 };
 
 function formatMoney(cents: number, currency: string): string {
@@ -194,11 +196,54 @@ async function processDeliveryClaim(
       invoiceNumber,
       clientName,
       totalLabel: formatMoney(invoice.total_cents, invoice.currency),
+      issueOn: invoice.issue_on,
       dueOn: invoice.due_on,
       orgName,
       pdfBytes,
       pdfFilename,
     });
+
+    if (sent.copy_delivery.attempted) {
+      try {
+        if (sent.copy_delivery.recipients.length > 0) {
+          await service.rpc("record_invoice_copy_email_audit", {
+            p_org_id: claim.org_id,
+            p_invoice_id: claim.invoice_id,
+            p_action: "invoice.copy_email_sent",
+            p_metadata: {
+              recipients: sent.copy_delivery.recipients,
+              message_ids: sent.copy_delivery.message_ids,
+              source: "recurring",
+              run_id: claim.run_id,
+            } as unknown as Json,
+          });
+        }
+        if (sent.copy_delivery.failed.length > 0) {
+          console.error("Recurring invoice third-party copy email failed", {
+            claimed_by: claimedBy,
+            run_id: claim.run_id,
+            invoice_id: claim.invoice_id,
+            failed: sent.copy_delivery.failed,
+          });
+          await service.rpc("record_invoice_copy_email_audit", {
+            p_org_id: claim.org_id,
+            p_invoice_id: claim.invoice_id,
+            p_action: "invoice.copy_email_failed",
+            p_metadata: {
+              failed: sent.copy_delivery.failed,
+              source: "recurring",
+              run_id: claim.run_id,
+            } as unknown as Json,
+          });
+        }
+      } catch (auditError) {
+        console.error("record_invoice_copy_email_audit failed", {
+          claimed_by: claimedBy,
+          run_id: claim.run_id,
+          error: auditError instanceof Error ? auditError.message : "unknown",
+        });
+      }
+    }
 
     const { data: completed, error: completeError } = await service.rpc(
       "complete_recurring_invoice_delivery",
@@ -218,6 +263,12 @@ async function processDeliveryClaim(
         ? String((completed as Record<string, unknown>).status)
         : "sent",
       recipients: sent.recipients,
+      ...(sent.copy_delivery.recipients.length > 0
+        ? { copy_recipients: sent.copy_delivery.recipients }
+        : {}),
+      ...(sent.copy_delivery.failed.length > 0
+        ? { copy_failed: sent.copy_delivery.failed }
+        : {}),
     };
   } catch (error) {
     const errorCode = error instanceof InvoiceDocumentMailError

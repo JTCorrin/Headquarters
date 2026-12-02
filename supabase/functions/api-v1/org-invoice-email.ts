@@ -26,6 +26,10 @@ export type OrgInvoiceEmailUpsertBody = {
   password: string | null
   subject_template: string | null
   body_template: string | null
+  copy_enabled: boolean
+  copy_recipients: string[]
+  copy_subject_template: string | null
+  copy_body_template: string | null
 }
 
 function serviceRoleClient(): DatabaseClient {
@@ -118,6 +122,10 @@ export function validateOrgInvoiceEmailBody(
     'password',
     'subject_template',
     'body_template',
+    'copy_enabled',
+    'copy_recipients',
+    'copy_subject_template',
+    'copy_body_template',
   ])
   for (const key of Object.keys(body)) {
     if (!writable.has(key)) fields[key] = 'Field is not writable'
@@ -221,6 +229,80 @@ export function validateOrgInvoiceEmailBody(
     }
   }
 
+  let copyEnabled = false
+  if ('copy_enabled' in body) {
+    if (typeof body.copy_enabled === 'boolean') {
+      copyEnabled = body.copy_enabled
+    } else {
+      fields.copy_enabled = 'Must be a boolean'
+    }
+  }
+
+  const copyRecipients: string[] = []
+  if ('copy_recipients' in body) {
+    if (body.copy_recipients === null || body.copy_recipients === undefined) {
+      // keep empty
+    } else if (Array.isArray(body.copy_recipients)) {
+      const seen = new Set<string>()
+      for (const item of body.copy_recipients) {
+        if (typeof item !== 'string') {
+          fields.copy_recipients = 'Must be an array of email addresses'
+          break
+        }
+        const trimmed = item.trim().toLowerCase()
+        if (!trimmed) continue
+        if (!isEmail(trimmed)) {
+          fields.copy_recipients = 'Contains an invalid email address'
+          break
+        }
+        if (!seen.has(trimmed)) {
+          seen.add(trimmed)
+          copyRecipients.push(trimmed)
+        }
+      }
+      if (!fields.copy_recipients && copyRecipients.length > 5) {
+        fields.copy_recipients = 'Supports at most 5 email addresses'
+      }
+    } else {
+      fields.copy_recipients = 'Must be an array of email addresses'
+    }
+  }
+
+  if (copyEnabled && !fields.copy_recipients && copyRecipients.length < 1) {
+    fields.copy_recipients = 'Enter at least one recipient email when third-party copy is enabled'
+  }
+
+  let copySubjectTemplate: string | null = null
+  if ('copy_subject_template' in body) {
+    if (body.copy_subject_template === null) {
+      copySubjectTemplate = null
+    } else if (typeof body.copy_subject_template === 'string') {
+      const trimmed = body.copy_subject_template.trim()
+      if (trimmed.length < 1 || trimmed.length > 500) {
+        fields.copy_subject_template = 'Must be between 1 and 500 characters'
+      } else {
+        copySubjectTemplate = trimmed
+      }
+    } else {
+      fields.copy_subject_template = 'Must be a string or null'
+    }
+  }
+
+  let copyBodyTemplate: string | null = null
+  if ('copy_body_template' in body) {
+    if (body.copy_body_template === null) {
+      copyBodyTemplate = null
+    } else if (typeof body.copy_body_template === 'string') {
+      if (body.copy_body_template.length < 1 || body.copy_body_template.length > 10000) {
+        fields.copy_body_template = 'Must be between 1 and 10000 characters'
+      } else {
+        copyBodyTemplate = body.copy_body_template
+      }
+    } else {
+      fields.copy_body_template = 'Must be a string or null'
+    }
+  }
+
   if (Object.keys(fields).length > 0) {
     throw new ApiError(422, 'VALIDATION_ERROR', 'Invoice email validation failed', fields)
   }
@@ -236,6 +318,10 @@ export function validateOrgInvoiceEmailBody(
     password,
     subject_template: subjectTemplate,
     body_template: bodyTemplate,
+    copy_enabled: copyEnabled,
+    copy_recipients: copyRecipients,
+    copy_subject_template: copySubjectTemplate,
+    copy_body_template: copyBodyTemplate,
   }
 }
 
@@ -272,6 +358,10 @@ async function putInvoiceEmail(
     p_password: payload.password,
     p_subject_template: payload.subject_template,
     p_body_template: payload.body_template,
+    p_copy_enabled: payload.copy_enabled,
+    p_copy_recipients: payload.copy_recipients,
+    p_copy_subject_template: payload.copy_subject_template,
+    p_copy_body_template: payload.copy_body_template,
   })
   if (error) throw databaseError(error, requestId)
   assertNoSecretEcho(data)

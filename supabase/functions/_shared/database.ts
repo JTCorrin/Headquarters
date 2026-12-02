@@ -1227,6 +1227,10 @@ export type OrgInvoiceEmailAccountRow = {
   status: 'pending' | 'active' | 'error' | 'disabled'
   subject_template: string
   body_template: string
+  copy_enabled: boolean
+  copy_recipients: string[]
+  copy_subject_template: string
+  copy_body_template: string
   last_tested_at: string | null
   last_error_code: string | null
   last_error_message: string | null
@@ -3341,8 +3345,21 @@ export type Database = {
           p_password?: string | null
           p_subject_template?: string | null
           p_body_template?: string | null
+          p_copy_enabled?: boolean
+          p_copy_recipients?: string[]
+          p_copy_subject_template?: string | null
+          p_copy_body_template?: string | null
         }
         Returns: Json
+      }
+      record_invoice_copy_email_audit: {
+        Args: {
+          p_org_id: string
+          p_invoice_id: string
+          p_action: string
+          p_metadata?: Json
+        }
+        Returns: string
       }
       disconnect_org_invoice_email_account: {
         Args: { p_org_id: string }

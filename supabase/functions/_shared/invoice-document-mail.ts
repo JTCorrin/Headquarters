@@ -4,6 +4,8 @@ import {
   sendSmtpMail,
   type SmtpSecurity,
   SmtpSendError,
+  type SmtpSendOptions,
+  type SmtpSendResult,
 } from './smtp-outbound.ts'
 import { readOrgInvoiceEmailCredentials } from './org-invoice-email-credentials.ts'
 
@@ -57,15 +59,37 @@ export type SendInvoiceDocumentEmailInput = {
   invoiceNumber: string
   clientName: string
   totalLabel: string
+  issueOn?: string
   dueOn: string
   orgName: string
   pdfBytes: Uint8Array
   pdfFilename: string
+  /** Test seam — defaults to sendSmtpMail. */
+  sendMail?: (options: SmtpSendOptions) => Promise<SmtpSendResult>
+}
+
+export type InvoiceCopyDeliveryFailure = {
+  recipient: string
+  code: string
+  message: string
+}
+
+export type InvoiceCopyDeliverySummary = {
+  attempted: boolean
+  recipients: string[]
+  message_ids: string[]
+  failed: InvoiceCopyDeliveryFailure[]
+}
+
+export type SendInvoiceDocumentEmailResult = {
+  recipients: string[]
+  message_ids: string[]
+  copy_delivery: InvoiceCopyDeliverySummary
 }
 
 export async function sendInvoiceDocumentEmail(
   input: SendInvoiceDocumentEmailInput,
-): Promise<{ recipients: string[]; message_ids: string[] }> {
+): Promise<SendInvoiceDocumentEmailResult> {
   const creds = await readOrgInvoiceEmailCredentials(input.service, input.orgId)
   if (!creds) {
     throw new InvoiceDocumentMailError(
@@ -94,26 +118,30 @@ export async function sendInvoiceDocumentEmail(
     )
   }
 
+  const templateVars = {
+    invoice_number: input.invoiceNumber,
+    client_name: input.clientName,
+    total: input.totalLabel,
+    issue_on: input.issueOn ?? '',
+    due_on: input.dueOn,
+    org_name: input.orgName,
+  }
+
   const templates = renderInvoiceEmailTemplates(
     creds.subject_template,
     creds.body_template,
-    {
-      invoice_number: input.invoiceNumber,
-      client_name: input.clientName,
-      total: input.totalLabel,
-      due_on: input.dueOn,
-      org_name: input.orgName,
-    },
+    templateVars,
   )
 
   const from = formatFromAddress(creds.from_address, creds.from_name)
   const security = creds.smtp_security as SmtpSecurity
+  const deliverMail = input.sendMail ?? sendSmtpMail
   const messageIds: string[] = []
 
   for (const to of recipients) {
     const messageId = generateOutboundMessageId(creds.from_address)
     try {
-      await sendSmtpMail({
+      await deliverMail({
         host: creds.smtp_host,
         port: creds.smtp_port,
         security,
@@ -138,5 +166,53 @@ export async function sendInvoiceDocumentEmail(
     }
   }
 
-  return { recipients, message_ids: messageIds }
+  const copyDelivery: InvoiceCopyDeliverySummary = {
+    attempted: false,
+    recipients: [],
+    message_ids: [],
+    failed: [],
+  }
+
+  const copyRecipients = creds.copy_enabled
+    ? uniqueRecipientAddresses(creds.copy_recipients)
+    : []
+
+  if (copyRecipients.length > 0) {
+    copyDelivery.attempted = true
+    const copyTemplates = renderInvoiceEmailTemplates(
+      creds.copy_subject_template,
+      creds.copy_body_template,
+      templateVars,
+    )
+
+    for (const copyTo of copyRecipients) {
+      const copyMessageId = generateOutboundMessageId(creds.from_address)
+      try {
+        await deliverMail({
+          host: creds.smtp_host,
+          port: creds.smtp_port,
+          security,
+          auth: { type: 'password', username: creds.username, password: creds.password },
+          from,
+          to: copyTo,
+          subject: copyTemplates.subject,
+          bodyText: copyTemplates.body,
+          messageId: copyMessageId,
+          attachments: [{
+            filename: input.pdfFilename,
+            contentType: 'application/pdf',
+            bytes: input.pdfBytes,
+          }],
+        })
+        copyDelivery.recipients.push(copyTo)
+        copyDelivery.message_ids.push(copyMessageId)
+      } catch (error) {
+        const code = error instanceof SmtpSendError ? error.code : 'copy_smtp_send_failed'
+        const message = error instanceof Error ? error.message : 'Third-party copy delivery failed'
+        copyDelivery.failed.push({ recipient: copyTo, code, message })
+      }
+    }
+  }
+
+  return { recipients, message_ids: messageIds, copy_delivery: copyDelivery }
 }

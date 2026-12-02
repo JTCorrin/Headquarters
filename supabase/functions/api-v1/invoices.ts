@@ -1,11 +1,13 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database, InvoiceLineRow, InvoiceRow, Json } from '../_shared/database.ts'
 import {
+  type InvoiceCopyDeliverySummary,
   InvoiceDocumentMailError,
   sendInvoiceDocumentEmail,
 } from '../_shared/invoice-document-mail.ts'
 import { buildInvoicePdfBytes } from '../_shared/invoice-pdf.ts'
 import { dispatchPlaybookTriggersSafe } from '../_shared/playbook-dispatch.ts'
+import { serviceRoleDb } from './api-keys.ts'
 import {
   ApiError,
   etag,
@@ -867,6 +869,59 @@ async function resolveInvoiceRecipientEmails(
   return toAddresses
 }
 
+async function recordCopyEmailAuditSafe(
+  service: DatabaseClient,
+  orgId: string,
+  invoiceId: string,
+  copyDelivery: InvoiceCopyDeliverySummary,
+  requestId: string,
+): Promise<void> {
+  if (!copyDelivery.attempted) return
+  try {
+    if (copyDelivery.recipients.length > 0) {
+      await service.rpc('record_invoice_copy_email_audit', {
+        p_org_id: orgId,
+        p_invoice_id: invoiceId,
+        p_action: 'invoice.copy_email_sent',
+        p_metadata: {
+          recipients: copyDelivery.recipients,
+          message_ids: copyDelivery.message_ids,
+          source: 'manual',
+        } as unknown as Json,
+      })
+    }
+    if (copyDelivery.failed.length > 0) {
+      console.error('Invoice third-party copy email partially or fully failed', {
+        request_id: requestId,
+        org_id: orgId,
+        invoice_id: invoiceId,
+        failed: copyDelivery.failed,
+      })
+      await service.rpc('record_invoice_copy_email_audit', {
+        p_org_id: orgId,
+        p_invoice_id: invoiceId,
+        p_action: 'invoice.copy_email_failed',
+        p_metadata: {
+          failed: copyDelivery.failed,
+          source: 'manual',
+        } as unknown as Json,
+      })
+    }
+  } catch (auditError) {
+    console.error('Failed to record invoice copy email audit event', {
+      request_id: requestId,
+      error: auditError instanceof Error ? auditError.message : 'unknown',
+    })
+  }
+}
+
+function resolveInvoiceMailServiceClient(fallbackDb: DatabaseClient): DatabaseClient {
+  if (Deno.env.get('SUPABASE_URL') && Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')) {
+    return serviceRoleDb()
+  }
+  return fallbackDb
+}
+
 async function emailInvoiceDocument(
   db: DatabaseClient,
   orgId: string,
@@ -925,19 +980,23 @@ async function emailInvoiceDocument(
     totalCents: invoice.total_cents,
   })
 
+  const mailService = resolveInvoiceMailServiceClient(db)
+
   try {
-    await sendInvoiceDocumentEmail({
-      service: db,
+    const sent = await sendInvoiceDocumentEmail({
+      service: mailService,
       orgId,
       toAddresses,
       invoiceNumber,
       clientName,
       totalLabel: formatInvoiceMoney(invoice.total_cents, invoice.currency),
+      issueOn: invoice.issue_on,
       dueOn: invoice.due_on,
       orgName,
       pdfBytes,
       pdfFilename,
     })
+    await recordCopyEmailAuditSafe(mailService, orgId, invoice.id, sent.copy_delivery, requestId)
   } catch (error) {
     if (error instanceof InvoiceDocumentMailError) throw invoiceMailApiError(error)
     throw error
