@@ -1,4 +1,4 @@
-import { jsonSchema, type JSONSchema7, type ToolSet } from 'ai';
+import { isToolUIPart, jsonSchema, type JSONSchema7, type ToolSet, type UIMessage } from 'ai';
 
 /**
  * Recursively normalizes JSON Schema nodes from MCP tool definitions so every
@@ -117,4 +117,123 @@ export function formatStreamError(error: unknown): string {
 		return error.message.trim();
 	}
 	return 'Assistant encountered an error while responding.';
+}
+
+const STRANDED_APPROVAL_ERROR =
+	'Action did not execute because the previous request did not complete.';
+const UNAPPROVED_ACTION_ERROR = 'Action was not approved before continuing.';
+
+function isPreliminaryOutputPart(part: Record<string, unknown>): boolean {
+	return part.state === 'output-available' && part.preliminary === true;
+}
+
+function toErroredToolPart(
+	part: Record<string, unknown>,
+	errorText: string
+): UIMessage['parts'][number] {
+	const cleaned: Record<string, unknown> = { ...part };
+	delete cleaned.approval;
+	delete cleaned.output;
+	delete cleaned.preliminary;
+	cleaned.state = 'output-error';
+	cleaned.errorText = errorText;
+	if (!('input' in cleaned) || cleaned.input === undefined) {
+		cleaned.input = {};
+	}
+	return cleaned as unknown as UIMessage['parts'][number];
+}
+
+/**
+ * Ensures UIMessage history passed to `convertToModelMessages` cannot trigger
+ * AI SDK `MissingToolResultsError` (which permanently bricks a thread after a
+ * failed approval submission or an abandoned approval prompt).
+ *
+ * - Preserves `'approval-responded'` parts in the final step of the final
+ *   assistant message so `streamText`'s `collectToolApprovals()` executes them.
+ * - Drops incomplete `'input-streaming'` parts and converts any stranded
+ *   `'approval-responded'`, `'approval-requested'`, `'input-available'`, or
+ *   preliminary `'output-available'` parts in earlier messages/steps into clean
+ *   `'output-error'` parts so the model sees that those actions did not run.
+ */
+export function sanitizeMessagesForModel(messages: UIMessage[]): UIMessage[] {
+	const lastMessageIndex = messages.length - 1;
+
+	return messages.map((message, messageIndex) => {
+		if (
+			message.role !== 'assistant' ||
+			!Array.isArray(message.parts) ||
+			message.parts.length === 0
+		) {
+			return message;
+		}
+
+		const isFinalAssistantMessage = messageIndex === lastMessageIndex;
+		const lastStepStartIndex = message.parts.reduce(
+			(lastIndex, part, index) => (part.type === 'step-start' ? index : lastIndex),
+			-1
+		);
+
+		let changed = false;
+		const nextParts: UIMessage['parts'] = [];
+
+		for (let partIndex = 0; partIndex < message.parts.length; partIndex++) {
+			const part = message.parts[partIndex];
+			if (!isToolUIPart(part)) {
+				nextParts.push(part);
+				continue;
+			}
+
+			const rec = part as unknown as Record<string, unknown>;
+			const partState = typeof rec.state === 'string' ? rec.state : '';
+			const inFinalStep = isFinalAssistantMessage && partIndex > lastStepStartIndex;
+
+			// Preserve active approval responses on the final step of the final assistant message
+			// so streamText's collectToolApprovals() executes/denies them on this turn.
+			if (inFinalStep && partState === 'approval-responded') {
+				nextParts.push(part);
+				continue;
+			}
+
+			// Fully settled tool parts are always safe to keep as-is.
+			if (
+				(partState === 'output-available' && !isPreliminaryOutputPart(rec)) ||
+				partState === 'output-error' ||
+				partState === 'output-denied'
+			) {
+				nextParts.push(part);
+				continue;
+			}
+
+			changed = true;
+
+			// Streaming tool inputs never completed a tool-call payload; drop them cleanly.
+			if (partState === 'input-streaming') {
+				continue;
+			}
+
+			// Stranded denied approval in an earlier turn/step becomes a clean output-denied result.
+			if (partState === 'approval-responded') {
+				const approval = rec.approval as Record<string, unknown> | undefined;
+				if (approval && approval.approved === false) {
+					nextParts.push({
+						...rec,
+						state: 'output-denied'
+					} as unknown as UIMessage['parts'][number]);
+					continue;
+				}
+				nextParts.push(toErroredToolPart(rec, STRANDED_APPROVAL_ERROR));
+				continue;
+			}
+
+			if (partState === 'approval-requested') {
+				nextParts.push(toErroredToolPart(rec, UNAPPROVED_ACTION_ERROR));
+				continue;
+			}
+
+			// Stranded 'input-available' or preliminary output without final result.
+			nextParts.push(toErroredToolPart(rec, STRANDED_APPROVAL_ERROR));
+		}
+
+		return changed ? { ...message, parts: nextParts } : message;
+	});
 }

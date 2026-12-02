@@ -19,7 +19,11 @@ import {
 	resolveOrgAiTransport,
 	resolveUpstreamBase
 } from '$lib/server/assistant/provider.js';
-import { formatStreamError, sanitizeMcpTools } from '$lib/server/assistant/tools.js';
+import {
+	formatStreamError,
+	sanitizeMcpTools,
+	sanitizeMessagesForModel
+} from '$lib/server/assistant/tools.js';
 import type { RequestHandler } from './$types.js';
 
 interface AssistantChatRequestBody {
@@ -93,8 +97,9 @@ function buildSystemPrompt(ctx: {
 		`2. When searching for a person, company, invoice, project, or document by name/keyword, call \`search_crm\` first to resolve IDs quickly.`,
 		`3. When creating tasks assigned to the user ("remind me…", "add a task for me…"), use the current user membership_id above (or call \`list_org_members\` to find teammates).`,
 		`4. For updates (PATCH) or lifecycle actions that require \`version\`, read the record first with \`get_*\` or \`search_crm\` so you pass the exact integer \`version\`.`,
-		`5. When a tool call requires user approval and is denied, acknowledge it cleanly and do NOT retry unless asked.`,
-		`6. Keep prose sharp, executive, and action-oriented. Let rendered UI components carry dense data.`,
+		`5. Do not batch dependent mutations in the same step when one action needs an ID or updated \`version\` returned by an earlier action (for example, create a payment first or pass \`allocations\` directly on \`create_payment\`), and omit unused optional fields instead of passing empty strings.`,
+		`6. When a tool call requires user approval and is denied, acknowledge it cleanly and do NOT retry unless asked.`,
+		`7. Keep prose sharp, executive, and action-oriented. Let rendered UI components carry dense data.`,
 		``,
 		buildAssistantCatalogPrompt()
 	];
@@ -290,7 +295,8 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		const rawTools = await mcpClient.tools();
 		const tools = sanitizeMcpTools(rawTools);
 		const model = createLanguageModel(aiTransport);
-		const modelMessages = await convertToModelMessages(messages);
+		const sanitizedMessages = sanitizeMessagesForModel(messages);
+		const modelMessages = await convertToModelMessages(sanitizedMessages, { tools });
 
 		const effectiveRole = aiTransport.verifiedRole ?? role;
 		const result = streamText({
@@ -305,6 +311,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 			}),
 			messages: modelMessages,
 			tools,
+			toolCallConcurrency: 1,
 			toolApproval: ({ toolCall }) => {
 				if (requiresToolApproval(toolCall.toolName)) {
 					return {
