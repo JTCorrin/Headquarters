@@ -184,6 +184,13 @@ upsert_env "$ENV_FILE" "PUBLIC_SUPABASE_ANON_KEY" "$ANON_KEY" 1
 upsert_env "$ENV_FILE" "API_V1_UPSTREAM" "${API_URL%/}/functions/v1/api-v1" 0
 upsert_env "$ENV_FILE" "APP_BASE_URL" "http://127.0.0.1:5173" 0
 
+ASSISTANT_SECRET="$(env_value "$ENV_FILE" ASSISTANT_INTERNAL_SECRET)"
+if [[ -z "$ASSISTANT_SECRET" ]]; then
+	ASSISTANT_SECRET="$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")"
+	upsert_env "$ENV_FILE" "ASSISTANT_INTERNAL_SECRET" "$ASSISTANT_SECRET" 1
+fi
+upsert_env "$ROOT_DIR/supabase/functions/.env" "ASSISTANT_INTERNAL_SECRET" "$ASSISTANT_SECRET" 0
+
 echo "==> Serving Edge Functions (hot reload)"
 stop_functions_serve
 # Serves every function in supabase/functions; secrets load from supabase/functions/.env.

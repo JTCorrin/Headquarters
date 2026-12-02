@@ -52,6 +52,7 @@ import { handleProfilePreferences } from './profile-preferences.ts'
 import { handleQuotes } from './quotes.ts'
 import { handleTaxRates } from './tax-rates.ts'
 import { handleMcp } from './mcp.ts'
+import { handleAssistantThreads, handleInternalAiCredentials } from './assistant.ts'
 import { handleOrgTimelineEvents, handleTimelineEvents } from './timeline-events.ts'
 import { buildApiV1CorsHeaders, resolveApiKeyOrgId } from './org-context.ts'
 
@@ -296,11 +297,11 @@ async function routeOrgScoped(
   await assertHostedOrgAccess(db, orgId)
 
   if (path === '/api/v1/mcp') {
-    if (actorType !== 'api_key' || !apiKeyId) {
+    if (actorType === 'api_key' && !apiKeyId) {
       throw new ApiError(
         403,
         'FORBIDDEN',
-        'MCP requires an organisation API key (Bearer crm_key_…)',
+        'Invalid API key context for MCP',
       )
     }
     return await handleMcp(
@@ -310,9 +311,40 @@ async function routeOrgScoped(
         userId,
         membership,
         orgId,
-        actorType: 'api_key',
+        actorType,
         apiKeyId,
       },
+      requestId,
+    )
+  }
+
+  if (path === '/api/v1/internal/ai-credentials') {
+    if (actorType !== 'user') {
+      throw new ApiError(403, 'FORBIDDEN', 'User session is required')
+    }
+    return await handleInternalAiCredentials(
+      req,
+      db,
+      orgId,
+      membership.role,
+      requestId,
+    )
+  }
+
+  if (
+    path === '/api/v1/assistant/threads' ||
+    path.startsWith('/api/v1/assistant/threads/')
+  ) {
+    if (actorType !== 'user') {
+      throw new ApiError(403, 'FORBIDDEN', 'API keys cannot access personal assistant threads')
+    }
+    return await handleAssistantThreads(
+      req,
+      db,
+      path,
+      orgId,
+      membership.id,
+      requireUserId(userId),
       requestId,
     )
   }

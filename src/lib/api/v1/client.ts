@@ -1,5 +1,6 @@
 import { API_ERROR_CODES, ApiClientError, type ApiErrorCode } from './errors.js';
 import { createAuditEventsEndpoints } from './endpoints/audit-events.js';
+import { createAssistantThreadsEndpoints } from './endpoints/assistant-threads.js';
 import { createRecurringInvoiceSchedulesEndpoints } from './endpoints/recurring-invoice-schedules.js';
 import { createBillsEndpoints } from './endpoints/bills.js';
 import { createClientsEndpoints } from './endpoints/clients.js';
@@ -39,6 +40,7 @@ import { createVendorsEndpoints } from './endpoints/vendors.js';
 import type {
 	ApiKeysEndpoints,
 	AuditEventsEndpoints,
+	AssistantThreadsEndpoints,
 	BillsEndpoints,
 	ClientsEndpoints,
 	ContactsEndpoints,
@@ -133,6 +135,7 @@ export interface ApiV1Client {
 	playbooks: PlaybooksEndpoints;
 	timelineEvents: TimelineEventsEndpoints;
 	auditEvents: AuditEventsEndpoints;
+	assistantThreads: AssistantThreadsEndpoints;
 }
 
 function normalizeBaseUrl(baseUrl: string | undefined): string {
@@ -315,6 +318,7 @@ export function createApiV1Client(options: ApiV1ClientOptions = {}): ApiV1Client
 		orgMailboxes: createOrgMailboxesEndpoints(request),
 		playbooks: createPlaybooksEndpoints(request),
 		timelineEvents: createTimelineEventsEndpoints(request),
-		auditEvents: createAuditEventsEndpoints(request)
+		auditEvents: createAuditEventsEndpoints(request),
+		assistantThreads: createAssistantThreadsEndpoints(request)
 	};
 }

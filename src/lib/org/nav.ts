@@ -55,7 +55,8 @@ export function appNavGroups(activeLabel?: string, role: MembershipRole = 'owner
 	return [
 		{
 			items: [
-				{ label: 'Dashboard', href: '/', active: mark('Dashboard') },
+				{ label: 'Assistant', href: '/', active: mark('Assistant') },
+				{ label: 'Dashboard', href: '/dashboard', active: mark('Dashboard') },
 				{ label: 'Contacts', href: '/contacts', active: mark('Contacts') },
 				{ label: 'Leads', href: '/leads', active: mark('Leads') },
 				{ label: 'Clients', href: '/clients', active: mark('Clients') },

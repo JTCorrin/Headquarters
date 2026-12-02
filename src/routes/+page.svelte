@@ -6,7 +6,7 @@
 	import { getAuthSession } from '$lib/auth/index.js';
 	import { logoutAndRedirect } from '$lib/auth/logout.js';
 	import { getOrgSession } from '$lib/org/index.js';
-	import DashboardHomePage from '$lib/components/crm/dashboard-home-page.svelte';
+	import CommandCenterPage from '$lib/components/crm/command-center-page.svelte';
 
 	const api = getApiV1Client();
 	const session = getOrgSession();
@@ -27,7 +27,7 @@
 </script>
 
 {#if showDashboard}
-	<DashboardHomePage
+	<CommandCenterPage
 		{api}
 		{session}
 		onMissingOrg={() => {

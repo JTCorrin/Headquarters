@@ -1,0 +1,1369 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
+import type { Database } from '../_shared/database.ts'
+import { handleBills } from './bills.ts'
+import { handleDashboardSummary } from './dashboard.ts'
+import { handleDocuments } from './documents.ts'
+import { composeEntityEmailMessage, handleEmailMessages } from './email-messages.ts'
+import { ApiError, parseLimit, parseUuid } from './http.ts'
+import { handleLeads } from './leads.ts'
+import { listEntityEmailMessages, listMyEmailMessages } from './mailbox.ts'
+import { handleNotes } from './notes.ts'
+import { handleNotifications } from './notifications.ts'
+import { handleOrgMembers } from './org-members.ts'
+import { handleOrganisationConfiguration } from './organisations.ts'
+import { handlePlaybooks } from './playbooks.ts'
+import { handleRecurringInvoices } from './recurring-invoices.ts'
+import { handleTaxRates } from './tax-rates.ts'
+import { handleOrgTimelineEvents, handleTimelineEvents } from './timeline-events.ts'
+import { handleVendors } from './vendors.ts'
+
+type MembershipRole = Database['public']['Tables']['memberships']['Row']['role']
+
+export type McpActorAuth = {
+  db: SupabaseClient<Database>
+  userId: string | null
+  membership: { id: string; role: MembershipRole }
+  orgId: string
+  actorType: 'user' | 'api_key'
+  apiKeyId: string | null
+}
+
+export type McpToolDef = {
+  name: string
+  description: string
+  inputSchema: Record<string, unknown>
+}
+
+const USER_ONLY_TOOLS = new Set([
+  'list_notes',
+  'get_note',
+  'create_note',
+  'update_note',
+  'list_my_emails',
+  'compose_entity_email',
+  'reply_email',
+  'list_notifications',
+])
+
+const BILLING_ALLOWED_TOOLS = new Set([
+  'search_crm',
+  'get_dashboard_summary',
+  'list_org_members',
+  'get_org_config',
+  'list_tax_rates',
+  'list_clients',
+  'get_client',
+  'list_vendors',
+  'get_vendor',
+  'list_invoices',
+  'get_invoice',
+  'list_bills',
+  'get_bill',
+  'list_payments',
+  'get_payment',
+  'list_products',
+  'get_product',
+  'list_product_categories',
+  'get_product_category',
+  'list_recurring_invoices',
+  'get_recurring_invoice',
+  'list_org_timeline',
+  'list_entity_timeline',
+])
+
+const WRITE_TOOL_PREFIXES = [
+  'create_',
+  'update_',
+  'delete_',
+  'send_',
+  'accept_',
+  'reject_',
+  'mark_',
+  'void_',
+  'allocate_',
+  'reverse_',
+  'adjust_',
+  'replace_',
+  'launch_',
+  'cancel_',
+  'add_',
+  'convert_',
+  'compose_',
+  'reply_',
+]
+
+export function isWriteMcpTool(name: string): boolean {
+  return WRITE_TOOL_PREFIXES.some((prefix) => name.startsWith(prefix))
+}
+
+export function filterToolsForAuth<T extends { name: string }>(
+  tools: T[],
+  auth: McpActorAuth,
+): T[] {
+  return tools.filter((t) => {
+    if (auth.actorType === 'api_key' && USER_ONLY_TOOLS.has(t.name)) {
+      return false
+    }
+    if (auth.membership.role === 'billing' && !BILLING_ALLOWED_TOOLS.has(t.name)) {
+      return false
+    }
+    if (auth.membership.role === 'readonly' && isWriteMcpTool(t.name)) {
+      return false
+    }
+    return true
+  })
+}
+
+export const EXTENDED_TOOLS: McpToolDef[] = [
+  {
+    name: 'search_crm',
+    description:
+      'Search across contacts, clients, leads, projects, tasks, invoices, quotes, bills, vendors, products, meetings, and notes by keyword. Always prefer this first to resolve names, emails, or document numbers into IDs.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', minLength: 1, maxLength: 200 },
+        types: {
+          type: 'array',
+          items: {
+            type: 'string',
+            enum: [
+              'contacts',
+              'clients',
+              'leads',
+              'projects',
+              'tasks',
+              'invoices',
+              'quotes',
+              'bills',
+              'vendors',
+              'products',
+              'meetings',
+              'notes',
+            ],
+          },
+          description: 'Optional subset of entity collections to search.',
+        },
+        limit_per_type: { type: 'integer', minimum: 1, maximum: 20 },
+      },
+      required: ['query'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'get_dashboard_summary',
+    description:
+      'Get the organisation financial & pipeline summary: KPIs (outstanding, overdue, cash 30d, booked 30d), AR aging buckets, monthly cash vs booked trend, quote pipeline, and chase lists (overdue invoices, due soon, awaiting/expiring quotes).',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'list_org_members',
+    description:
+      'List active members of the current organisation (membership_id, display_name, email, role). Use this to resolve team member names to membership UUIDs for task/lead/project assignment.',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'get_org_config',
+    description: 'Get organisation configuration (name, default currency, timezone, locale, address, branding).',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'list_tax_rates',
+    description: 'List configured tax rates for the organisation.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        limit: { type: 'integer', minimum: 1, maximum: 100 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'list_org_timeline',
+    description: 'List recent activity / timeline events across the whole organisation.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        limit: { type: 'integer', minimum: 1, maximum: 100 },
+        cursor: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'list_entity_timeline',
+    description: 'List timeline events (notes, calls, emails, payments, status changes) for a specific entity.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        entity_type: {
+          type: 'string',
+          enum: ['contact', 'lead', 'client', 'quote', 'invoice', 'bill', 'project', 'meeting'],
+        },
+        entity_id: { type: 'string', format: 'uuid' },
+        limit: { type: 'integer', minimum: 1, maximum: 100 },
+      },
+      required: ['entity_type', 'entity_id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'convert_lead',
+    description:
+      'Convert a lead to won and link/create a client (POST /api/v1/leads/{id}/convert). Requires version for If-Match.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', format: 'uuid' },
+        version: { type: 'integer', minimum: 1 },
+        client_id: { type: ['string', 'null'], format: 'uuid' },
+        client_name: { type: 'string' },
+      },
+      required: ['id', 'version'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'list_vendors',
+    description: 'List vendors/suppliers in the organisation.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        limit: { type: 'integer', minimum: 1, maximum: 100 },
+        cursor: { type: 'string' },
+        status: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'get_vendor',
+    description: 'Get a vendor by id.',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string', format: 'uuid' } },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'create_vendor',
+    description: 'Create a vendor/supplier.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string' },
+        status: { type: 'string', enum: ['active', 'inactive', 'archived'] },
+        primary_email: { type: ['string', 'null'] },
+        phone: { type: ['string', 'null'] },
+        website_url: { type: ['string', 'null'] },
+        default_currency: { type: ['string', 'null'] },
+        payment_terms_days: { type: ['integer', 'null'], minimum: 0 },
+        notes: { type: ['string', 'null'] },
+      },
+      required: ['name'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'update_vendor',
+    description: 'Update a vendor. Requires version for If-Match.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', format: 'uuid' },
+        version: { type: 'integer', minimum: 1 },
+        name: { type: 'string' },
+        status: { type: 'string', enum: ['active', 'inactive', 'archived'] },
+        primary_email: { type: ['string', 'null'] },
+        phone: { type: ['string', 'null'] },
+        website_url: { type: ['string', 'null'] },
+        default_currency: { type: ['string', 'null'] },
+        payment_terms_days: { type: ['integer', 'null'], minimum: 0 },
+        notes: { type: ['string', 'null'] },
+      },
+      required: ['id', 'version'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'list_bills',
+    description: 'List supplier bills (accounts payable).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        limit: { type: 'integer', minimum: 1, maximum: 100 },
+        cursor: { type: 'string' },
+        status: { type: 'string' },
+        vendor_id: { type: 'string', format: 'uuid' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'get_bill',
+    description: 'Get a bill by id (header + lines).',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string', format: 'uuid' } },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'create_bill',
+    description: 'Create a draft supplier bill.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        vendor_id: { type: 'string', format: 'uuid' },
+        reference: { type: ['string', 'null'] },
+        currency: { type: 'string' },
+        issue_on: { type: 'string' },
+        due_on: { type: ['string', 'null'] },
+        notes: { type: ['string', 'null'] },
+        lines: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              description: { type: 'string' },
+              quantity: { type: 'number' },
+              unit_price_cents: { type: 'integer' },
+              tax_rate_percent: { type: 'number' },
+              position: { type: 'number' },
+            },
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ['vendor_id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'update_bill',
+    description: 'Update a draft bill. Requires version for If-Match.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', format: 'uuid' },
+        version: { type: 'integer', minimum: 1 },
+        vendor_id: { type: 'string', format: 'uuid' },
+        reference: { type: ['string', 'null'] },
+        currency: { type: 'string' },
+        issue_on: { type: 'string' },
+        due_on: { type: ['string', 'null'] },
+        notes: { type: ['string', 'null'] },
+        lines: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              description: { type: 'string' },
+              quantity: { type: 'number' },
+              unit_price_cents: { type: 'integer' },
+              tax_rate_percent: { type: 'number' },
+              position: { type: 'number' },
+            },
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ['id', 'version'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'list_recurring_invoices',
+    description: 'List recurring invoice schedules.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        limit: { type: 'integer', minimum: 1, maximum: 100 },
+        cursor: { type: 'string' },
+        status: { type: 'string', enum: ['active', 'paused', 'completed', 'cancelled'] },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'get_recurring_invoice',
+    description: 'Get a recurring invoice schedule by id (with lines & recent runs).',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string', format: 'uuid' } },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'list_notes',
+    description: 'List the current user’s private notes (optional q search or pinned filter).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        limit: { type: 'integer', minimum: 1, maximum: 100 },
+        q: { type: 'string' },
+        pinned: { type: 'boolean' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'get_note',
+    description: 'Get one of the current user’s private notes by id.',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string', format: 'uuid' } },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'create_note',
+    description: 'Create a private note for the current user.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string' },
+        body_text: { type: 'string' },
+        color: { type: 'string', enum: ['yellow', 'green', 'blue', 'pink', 'purple', 'gray'] },
+        pinned: { type: 'boolean' },
+      },
+      required: ['title'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'update_note',
+    description: 'Update a private note. Requires version for If-Match.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', format: 'uuid' },
+        version: { type: 'integer', minimum: 1 },
+        title: { type: 'string' },
+        body_text: { type: 'string' },
+        color: { type: 'string', enum: ['yellow', 'green', 'blue', 'pink', 'purple', 'gray'] },
+        pinned: { type: 'boolean' },
+      },
+      required: ['id', 'version'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'list_my_emails',
+    description: 'List recent emails from the current user’s synced personal inbox.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        limit: { type: 'integer', minimum: 1, maximum: 100 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'list_entity_emails',
+    description: 'List synced email messages linked to a contact, lead, or client.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        entity_type: { type: 'string', enum: ['contact', 'lead', 'client'] },
+        entity_id: { type: 'string', format: 'uuid' },
+        limit: { type: 'integer', minimum: 1, maximum: 100 },
+      },
+      required: ['entity_type', 'entity_id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'compose_entity_email',
+    description:
+      'Send a new email linked to a contact, lead, or client using the current user’s connected mailbox.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        entity_type: { type: 'string', enum: ['contact', 'lead', 'client'] },
+        entity_id: { type: 'string', format: 'uuid' },
+        to: { type: 'array', items: { type: 'string' }, minItems: 1 },
+        cc: { type: 'array', items: { type: 'string' } },
+        subject: { type: 'string', minLength: 1 },
+        body_text: { type: 'string', minLength: 1 },
+        idempotency_key: { type: 'string', minLength: 1, maxLength: 256 },
+      },
+      required: ['entity_type', 'entity_id', 'to', 'subject', 'body_text'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'reply_email',
+    description: 'Reply to an existing synced email message using the current user’s connected mailbox.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        message_id: { type: 'string', format: 'uuid' },
+        body_text: { type: 'string', minLength: 1 },
+        reply_all: { type: 'boolean' },
+        idempotency_key: { type: 'string', minLength: 1, maxLength: 256 },
+      },
+      required: ['message_id', 'body_text'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'list_entity_documents',
+    description: 'List documents attached to a contact, lead, client, quote, invoice, bill, or project.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        entity_type: {
+          type: 'string',
+          enum: ['contact', 'lead', 'client', 'quote', 'invoice', 'bill', 'project'],
+        },
+        entity_id: { type: 'string', format: 'uuid' },
+      },
+      required: ['entity_type', 'entity_id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'list_playbooks',
+    description: 'List workflow playbooks configured in the organisation.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        limit: { type: 'integer', minimum: 1, maximum: 100 },
+        is_active: { type: 'boolean' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'get_playbook',
+    description: 'Get a playbook definition by id.',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string', format: 'uuid' } },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'list_notifications',
+    description: 'List recent notifications for the current user.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        limit: { type: 'integer', minimum: 1, maximum: 100 },
+      },
+      additionalProperties: false,
+    },
+  },
+]
+
+function sanitizeSearchToken(raw: string): string {
+  // Strip PostgREST filter delimiters and wildcard characters before wrapping in %...%.
+  return raw.replace(/[%_,()\\]/g, ' ').replace(/\s+/g, ' ').trim()
+}
+
+function optionalQuery(args: Record<string, unknown>, keys: string[]): string {
+  const params = new URLSearchParams()
+  for (const key of keys) {
+    const value = args[key]
+    if (value === undefined || value === null) continue
+    params.set(key, String(value))
+  }
+  const qs = params.toString()
+  return qs ? `?${qs}` : ''
+}
+
+function syntheticRequest(
+  method: string,
+  pathWithQuery: string,
+  body?: unknown,
+  extraHeaders?: Record<string, string>,
+): Request {
+  const headers = new Headers({
+    'content-type': 'application/json',
+    ...(extraHeaders ?? {}),
+  })
+  return new Request(`http://mcp.local${pathWithQuery}`, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+}
+
+async function toolResultFromHttp(response: Response): Promise<Record<string, unknown>> {
+  const text = await response.text()
+  let payload: unknown = null
+  if (text) {
+    try {
+      payload = JSON.parse(text)
+    } catch {
+      payload = { raw: text }
+    }
+  }
+  return {
+    content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }],
+    structuredContent: payload,
+    isError: !response.ok,
+  }
+}
+
+function requireString(args: Record<string, unknown>, field: string): string {
+  const value = args[field]
+  if (typeof value !== 'string' || value.trim().length < 1) {
+    throw new ApiError(400, 'VALIDATION_ERROR', `${field} is required`, { [field]: 'Required' })
+  }
+  return value.trim()
+}
+
+function requireVersion(args: Record<string, unknown>): number {
+  const version = args.version
+  if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) {
+    throw new ApiError(400, 'VALIDATION_ERROR', 'version must be a positive integer', {
+      version: 'Required positive integer',
+    })
+  }
+  return version
+}
+
+function resolveIdempotencyKey(args: Record<string, unknown>): string {
+  const provided = args.idempotency_key
+  if (typeof provided === 'string' && provided.trim()) return provided.trim()
+  return crypto.randomUUID()
+}
+
+function textToTiptapDoc(text: string): Record<string, unknown> {
+  const paragraphs = text.split(/\r?\n/).map((line) =>
+    line.length > 0
+      ? { type: 'paragraph', content: [{ type: 'text', text: line }] }
+      : { type: 'paragraph' }
+  )
+  return { type: 'doc', content: paragraphs.length > 0 ? paragraphs : [{ type: 'paragraph' }] }
+}
+
+async function runSearchCrm(
+  auth: McpActorAuth,
+  args: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const rawQuery = requireString(args, 'query')
+  const cleaned = sanitizeSearchToken(rawQuery)
+  if (!cleaned) {
+    return {
+      content: [{ type: 'text', text: JSON.stringify({ query: rawQuery, total: 0, results: {} }) }],
+      structuredContent: { query: rawQuery, total: 0, results: {} },
+      isError: false,
+    }
+  }
+  const pattern = `%${cleaned}%`
+  const perType = typeof args.limit_per_type === 'number' && Number.isInteger(args.limit_per_type)
+    ? Math.max(1, Math.min(20, args.limit_per_type))
+    : 8
+
+  const isBilling = auth.membership.role === 'billing'
+  const allowedByRole = new Set<string>(
+    isBilling
+      ? ['clients', 'vendors', 'invoices', 'bills', 'products']
+      : [
+        'contacts',
+        'clients',
+        'leads',
+        'projects',
+        'tasks',
+        'invoices',
+        'quotes',
+        'bills',
+        'vendors',
+        'products',
+        'meetings',
+        ...(auth.actorType === 'user' ? ['notes'] : []),
+      ],
+  )
+  const requested = Array.isArray(args.types) && args.types.length > 0
+    ? args.types.filter((t): t is string => typeof t === 'string' && allowedByRole.has(t))
+    : Array.from(allowedByRole)
+
+  const { db, orgId } = auth
+  const results: Record<string, unknown[]> = {}
+
+  await Promise.all(
+    requested.map(async (kind) => {
+      switch (kind) {
+        case 'contacts': {
+          const { data } = await db
+            .from('contacts')
+            .select('id,display_name,primary_email,company_name,job_title,lifecycle_status,version')
+            .eq('org_id', orgId)
+            .is('deleted_at', null)
+            .or(
+              `display_name.ilike.${pattern},primary_email.ilike.${pattern},company_name.ilike.${pattern}`,
+            )
+            .limit(perType)
+          if (data?.length) results.contacts = data
+          break
+        }
+        case 'clients': {
+          const { data } = await db
+            .from('clients')
+            .select('id,name,primary_email,industry,status,default_currency,version')
+            .eq('org_id', orgId)
+            .is('deleted_at', null)
+            .or(`name.ilike.${pattern},primary_email.ilike.${pattern},industry.ilike.${pattern}`)
+            .limit(perType)
+          if (data?.length) results.clients = data
+          break
+        }
+        case 'leads': {
+          const { data } = await db
+            .from('leads')
+            .select('id,name,company_name,primary_email,stage,value_cents,currency,version')
+            .eq('org_id', orgId)
+            .is('deleted_at', null)
+            .or(
+              `name.ilike.${pattern},company_name.ilike.${pattern},primary_email.ilike.${pattern}`,
+            )
+            .limit(perType)
+          if (data?.length) results.leads = data
+          break
+        }
+        case 'projects': {
+          const { data } = await db
+            .from('projects')
+            .select('id,name,status,client_id,due_on,version')
+            .eq('org_id', orgId)
+            .is('deleted_at', null)
+            .or(`name.ilike.${pattern},description.ilike.${pattern}`)
+            .limit(perType)
+          if (data?.length) results.projects = data
+          break
+        }
+        case 'tasks': {
+          const { data } = await db
+            .from('tasks')
+            .select('id,title,status,priority,due_at,assignee_membership_id,version')
+            .eq('org_id', orgId)
+            .is('deleted_at', null)
+            .or(`title.ilike.${pattern},description.ilike.${pattern}`)
+            .limit(perType)
+          if (data?.length) results.tasks = data
+          break
+        }
+        case 'invoices': {
+          const { data } = await db
+            .from('invoices')
+            .select('id,number,status,client_id,total_cents,balance_due_cents,currency,due_on,version')
+            .eq('org_id', orgId)
+            .is('deleted_at', null)
+            .or(`number.ilike.${pattern},notes.ilike.${pattern}`)
+            .limit(perType)
+          if (data?.length) results.invoices = data
+          break
+        }
+        case 'quotes': {
+          const { data } = await db
+            .from('quotes')
+            .select('id,number,title,status,client_id,total_cents,currency,valid_until,version')
+            .eq('org_id', orgId)
+            .is('deleted_at', null)
+            .or(`number.ilike.${pattern},title.ilike.${pattern}`)
+            .limit(perType)
+          if (data?.length) results.quotes = data
+          break
+        }
+        case 'bills': {
+          const { data } = await db
+            .from('bills')
+            .select('id,number,vendor_reference,status,vendor_id,total_cents,balance_due_cents,currency,due_on,version')
+            .eq('org_id', orgId)
+            .is('deleted_at', null)
+            .or(`number.ilike.${pattern},vendor_reference.ilike.${pattern},notes.ilike.${pattern}`)
+            .limit(perType)
+          if (data?.length) results.bills = data
+          break
+        }
+        case 'vendors': {
+          const { data } = await db
+            .from('vendors')
+            .select('id,name,primary_email,status,default_currency,version')
+            .eq('org_id', orgId)
+            .is('deleted_at', null)
+            .or(`name.ilike.${pattern},primary_email.ilike.${pattern}`)
+            .limit(perType)
+          if (data?.length) results.vendors = data
+          break
+        }
+        case 'products': {
+          const { data } = await db
+            .from('products')
+            .select('id,sku,name,unit_price_cents,currency,status,product_type,version')
+            .eq('org_id', orgId)
+            .is('deleted_at', null)
+            .or(`sku.ilike.${pattern},name.ilike.${pattern},description.ilike.${pattern}`)
+            .limit(perType)
+          if (data?.length) results.products = data
+          break
+        }
+        case 'meetings': {
+          const { data } = await db
+            .from('meetings')
+            .select('id,title,status,starts_at,ends_at,location,version')
+            .eq('org_id', orgId)
+            .is('deleted_at', null)
+            .or(`title.ilike.${pattern},location.ilike.${pattern}`)
+            .limit(perType)
+          if (data?.length) results.meetings = data
+          break
+        }
+        case 'notes': {
+          const { data } = await db
+            .from('notes')
+            .select('id,title,body_text,pinned,updated_at,version')
+            .eq('org_id', orgId)
+            .eq('owner_membership_id', auth.membership.id)
+            .is('deleted_at', null)
+            .or(`title.ilike.${pattern},body_text.ilike.${pattern}`)
+            .limit(perType)
+          if (data?.length) {
+            results.notes = data.map((n) => ({
+              ...n,
+              body_text: typeof n.body_text === 'string' ? n.body_text.slice(0, 240) : '',
+            }))
+          }
+          break
+        }
+      }
+    }),
+  )
+
+  const total = Object.values(results).reduce((sum, arr) => sum + arr.length, 0)
+  const payload = { query: rawQuery, total, results }
+  return {
+    content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }],
+    structuredContent: payload,
+    isError: false,
+  }
+}
+
+/**
+ * Returns `null` if `name` is not handled here (so `mcp.ts` falls through to unknown tool).
+ */
+export async function callExtendedTool(
+  auth: McpActorAuth,
+  name: string,
+  args: Record<string, unknown>,
+  requestId: string,
+): Promise<Record<string, unknown> | null> {
+  const { db, orgId, membership } = auth
+  const role = membership.role
+
+  switch (name) {
+    case 'search_crm':
+      return await runSearchCrm(auth, args)
+
+    case 'get_dashboard_summary': {
+      const response = await handleDashboardSummary(
+        syntheticRequest('GET', '/api/v1/dashboard/summary'),
+        db,
+        '/api/v1/dashboard/summary',
+        orgId,
+        role,
+        requestId,
+      )
+      return await toolResultFromHttp(response)
+    }
+
+    case 'list_org_members': {
+      const response = await handleOrgMembers(
+        syntheticRequest('GET', '/api/v1/me/org-members'),
+        db,
+        '/api/v1/me/org-members',
+        orgId,
+        role,
+        requestId,
+      )
+      return await toolResultFromHttp(response)
+    }
+
+    case 'get_org_config': {
+      const response = await handleOrganisationConfiguration(
+        syntheticRequest('GET', '/api/v1/organisation/configuration'),
+        db,
+        '/api/v1/organisation/configuration',
+        orgId,
+        role,
+        requestId,
+      )
+      return await toolResultFromHttp(response)
+    }
+
+    case 'list_tax_rates': {
+      const path = `/api/v1/tax-rates${optionalQuery(args, ['limit'])}`
+      const response = await handleTaxRates(
+        syntheticRequest('GET', path),
+        db,
+        '/api/v1/tax-rates',
+        orgId,
+        role,
+        requestId,
+      )
+      return await toolResultFromHttp(response)
+    }
+
+    case 'list_org_timeline': {
+      const path = `/api/v1/timeline-events${optionalQuery(args, ['limit', 'cursor'])}`
+      const response = await handleOrgTimelineEvents(
+        syntheticRequest('GET', path),
+        db,
+        '/api/v1/timeline-events',
+        orgId,
+        role,
+        requestId,
+      )
+      return await toolResultFromHttp(response)
+    }
+
+    case 'list_entity_timeline': {
+      const entityType = requireString(args, 'entity_type')
+      const entityId = parseUuid(requireString(args, 'entity_id'), 'entity_id')
+      const basePath = `/api/v1/entities/${entityType}/${entityId}/timeline-events`
+      const pathWithQuery = `${basePath}${optionalQuery(args, ['limit'])}`
+      const actor = auth.actorType === 'api_key' && auth.apiKeyId
+        ? { actorType: 'api_key' as const, apiKeyId: auth.apiKeyId }
+        : { actorType: 'user' as const }
+      const response = await handleTimelineEvents(
+        syntheticRequest('GET', pathWithQuery),
+        db,
+        basePath,
+        orgId,
+        role,
+        auth.userId,
+        requestId,
+        actor,
+      )
+      return await toolResultFromHttp(response)
+    }
+
+    case 'convert_lead': {
+      if (role === 'billing') {
+        throw new ApiError(403, 'FORBIDDEN', 'Billing members cannot access leads')
+      }
+      if (role === 'readonly') {
+        throw new ApiError(403, 'FORBIDDEN', 'Readonly members cannot convert leads')
+      }
+      const id = parseUuid(requireString(args, 'id'), 'id')
+      const version = requireVersion(args)
+      const { id: _id, version: _version, ...body } = args
+      const path = `/api/v1/leads/${id}/convert`
+      const response = await handleLeads(
+        syntheticRequest('POST', path, body, { 'if-match': `"${version}"` }),
+        db,
+        path,
+        orgId,
+        requestId,
+      )
+      return await toolResultFromHttp(response)
+    }
+
+    case 'list_vendors': {
+      const path = `/api/v1/vendors${optionalQuery(args, ['limit', 'cursor', 'status'])}`
+      const response = await handleVendors(
+        syntheticRequest('GET', path),
+        db,
+        '/api/v1/vendors',
+        orgId,
+        requestId,
+      )
+      return await toolResultFromHttp(response)
+    }
+
+    case 'get_vendor': {
+      const id = parseUuid(requireString(args, 'id'), 'id')
+      const path = `/api/v1/vendors/${id}`
+      const response = await handleVendors(
+        syntheticRequest('GET', path),
+        db,
+        path,
+        orgId,
+        requestId,
+      )
+      return await toolResultFromHttp(response)
+    }
+
+    case 'create_vendor': {
+      if (role === 'billing' || role === 'readonly') {
+        throw new ApiError(403, 'FORBIDDEN', 'This membership cannot modify vendors')
+      }
+      const response = await handleVendors(
+        syntheticRequest('POST', '/api/v1/vendors', args),
+        db,
+        '/api/v1/vendors',
+        orgId,
+        requestId,
+      )
+      return await toolResultFromHttp(response)
+    }
+
+    case 'update_vendor': {
+      if (role === 'billing' || role === 'readonly') {
+        throw new ApiError(403, 'FORBIDDEN', 'This membership cannot modify vendors')
+      }
+      const id = parseUuid(requireString(args, 'id'), 'id')
+      const version = requireVersion(args)
+      const { id: _id, version: _version, ...patch } = args
+      const path = `/api/v1/vendors/${id}`
+      const response = await handleVendors(
+        syntheticRequest('PATCH', path, patch, { 'if-match': `"${version}"` }),
+        db,
+        path,
+        orgId,
+        requestId,
+      )
+      return await toolResultFromHttp(response)
+    }
+
+    case 'list_bills': {
+      const path = `/api/v1/bills${optionalQuery(args, ['limit', 'cursor', 'status', 'vendor_id'])}`
+      const response = await handleBills(
+        syntheticRequest('GET', path),
+        db,
+        '/api/v1/bills',
+        orgId,
+        requestId,
+      )
+      return await toolResultFromHttp(response)
+    }
+
+    case 'get_bill': {
+      const id = parseUuid(requireString(args, 'id'), 'id')
+      const path = `/api/v1/bills/${id}`
+      const response = await handleBills(
+        syntheticRequest('GET', path),
+        db,
+        path,
+        orgId,
+        requestId,
+      )
+      return await toolResultFromHttp(response)
+    }
+
+    case 'create_bill': {
+      if (role === 'billing' || role === 'readonly') {
+        throw new ApiError(403, 'FORBIDDEN', 'This membership cannot modify bills')
+      }
+      const response = await handleBills(
+        syntheticRequest('POST', '/api/v1/bills', args),
+        db,
+        '/api/v1/bills',
+        orgId,
+        requestId,
+      )
+      return await toolResultFromHttp(response)
+    }
+
+    case 'update_bill': {
+      if (role === 'billing' || role === 'readonly') {
+        throw new ApiError(403, 'FORBIDDEN', 'This membership cannot modify bills')
+      }
+      const id = parseUuid(requireString(args, 'id'), 'id')
+      const version = requireVersion(args)
+      const { id: _id, version: _version, ...patch } = args
+      const path = `/api/v1/bills/${id}`
+      const response = await handleBills(
+        syntheticRequest('PATCH', path, patch, { 'if-match': `"${version}"` }),
+        db,
+        path,
+        orgId,
+        requestId,
+      )
+      return await toolResultFromHttp(response)
+    }
+
+    case 'list_recurring_invoices': {
+      const path = `/api/v1/recurring-invoice-schedules${
+        optionalQuery(args, ['limit', 'cursor', 'status'])
+      }`
+      const response = await handleRecurringInvoices(
+        syntheticRequest('GET', path),
+        db,
+        '/api/v1/recurring-invoice-schedules',
+        orgId,
+        requestId,
+      )
+      return await toolResultFromHttp(response)
+    }
+
+    case 'get_recurring_invoice': {
+      const id = parseUuid(requireString(args, 'id'), 'id')
+      const path = `/api/v1/recurring-invoice-schedules/${id}`
+      const response = await handleRecurringInvoices(
+        syntheticRequest('GET', path),
+        db,
+        path,
+        orgId,
+        requestId,
+      )
+      return await toolResultFromHttp(response)
+    }
+
+    case 'list_notes': {
+      if (auth.actorType === 'api_key') {
+        throw new ApiError(403, 'FORBIDDEN', 'API keys cannot access private notes')
+      }
+      if (role === 'billing') {
+        throw new ApiError(403, 'FORBIDDEN', 'Billing members cannot access notes')
+      }
+      const path = `/api/v1/notes${optionalQuery(args, ['limit', 'q', 'pinned'])}`
+      const response = await handleNotes(
+        syntheticRequest('GET', path),
+        db,
+        '/api/v1/notes',
+        orgId,
+        role,
+        membership.id,
+        requestId,
+      )
+      return await toolResultFromHttp(response)
+    }
+
+    case 'get_note': {
+      if (auth.actorType === 'api_key') {
+        throw new ApiError(403, 'FORBIDDEN', 'API keys cannot access private notes')
+      }
+      if (role === 'billing') {
+        throw new ApiError(403, 'FORBIDDEN', 'Billing members cannot access notes')
+      }
+      const id = parseUuid(requireString(args, 'id'), 'id')
+      const path = `/api/v1/notes/${id}`
+      const response = await handleNotes(
+        syntheticRequest('GET', path),
+        db,
+        path,
+        orgId,
+        role,
+        membership.id,
+        requestId,
+      )
+      return await toolResultFromHttp(response)
+    }
+
+    case 'create_note': {
+      if (auth.actorType === 'api_key') {
+        throw new ApiError(403, 'FORBIDDEN', 'API keys cannot access private notes')
+      }
+      if (role === 'billing' || role === 'readonly') {
+        throw new ApiError(403, 'FORBIDDEN', 'This membership cannot create notes')
+      }
+      const bodyText = typeof args.body_text === 'string' ? args.body_text : ''
+      const payload = {
+        title: requireString(args, 'title'),
+        body: textToTiptapDoc(bodyText),
+        ...(typeof args.color === 'string' ? { color: args.color } : {}),
+        ...(typeof args.pinned === 'boolean' ? { pinned: args.pinned } : {}),
+      }
+      const response = await handleNotes(
+        syntheticRequest('POST', '/api/v1/notes', payload),
+        db,
+        '/api/v1/notes',
+        orgId,
+        role,
+        membership.id,
+        requestId,
+      )
+      return await toolResultFromHttp(response)
+    }
+
+    case 'update_note': {
+      if (auth.actorType === 'api_key') {
+        throw new ApiError(403, 'FORBIDDEN', 'API keys cannot access private notes')
+      }
+      if (role === 'billing' || role === 'readonly') {
+        throw new ApiError(403, 'FORBIDDEN', 'This membership cannot update notes')
+      }
+      const id = parseUuid(requireString(args, 'id'), 'id')
+      const version = requireVersion(args)
+      const patch: Record<string, unknown> = {}
+      if (typeof args.title === 'string') patch.title = args.title
+      if (typeof args.body_text === 'string') patch.body = textToTiptapDoc(args.body_text)
+      if (typeof args.color === 'string') patch.color = args.color
+      if (typeof args.pinned === 'boolean') patch.pinned = args.pinned
+      const path = `/api/v1/notes/${id}`
+      const response = await handleNotes(
+        syntheticRequest('PATCH', path, patch, { 'if-match': `"${version}"` }),
+        db,
+        path,
+        orgId,
+        role,
+        membership.id,
+        requestId,
+      )
+      return await toolResultFromHttp(response)
+    }
+
+    case 'list_my_emails': {
+      if (auth.actorType === 'api_key') {
+        throw new ApiError(403, 'FORBIDDEN', 'API keys cannot access personal email inbox')
+      }
+      const path = `/api/v1/me/email-messages${optionalQuery(args, ['limit'])}`
+      const response = await listMyEmailMessages(
+        syntheticRequest('GET', path),
+        db,
+        orgId,
+        role,
+        requestId,
+      )
+      return await toolResultFromHttp(response)
+    }
+
+    case 'list_entity_emails': {
+      if (role === 'billing') {
+        throw new ApiError(403, 'FORBIDDEN', 'Billing members cannot access entity email')
+      }
+      const entityType = requireString(args, 'entity_type') as 'contact' | 'lead' | 'client'
+      if (!['contact', 'lead', 'client'].includes(entityType)) {
+        throw new ApiError(422, 'VALIDATION_ERROR', 'entity_type must be contact, lead, or client')
+      }
+      const entityId = parseUuid(requireString(args, 'entity_id'), 'entity_id')
+      const limit = parseLimit(args.limit !== undefined ? String(args.limit) : null)
+      const response = await listEntityEmailMessages(
+        db,
+        orgId,
+        entityType,
+        entityId,
+        requestId,
+        limit,
+      )
+      return await toolResultFromHttp(response)
+    }
+
+    case 'compose_entity_email': {
+      if (auth.actorType === 'api_key') {
+        throw new ApiError(403, 'FORBIDDEN', 'API keys cannot send personal mailbox emails')
+      }
+      if (role === 'billing' || role === 'readonly') {
+        throw new ApiError(403, 'FORBIDDEN', 'This membership cannot send emails')
+      }
+      const entityType = requireString(args, 'entity_type') as 'contact' | 'lead' | 'client'
+      if (!['contact', 'lead', 'client'].includes(entityType)) {
+        throw new ApiError(422, 'VALIDATION_ERROR', 'entity_type must be contact, lead, or client')
+      }
+      const entityId = parseUuid(requireString(args, 'entity_id'), 'entity_id')
+      const body = {
+        to: args.to,
+        ...(Array.isArray(args.cc) ? { cc: args.cc } : {}),
+        subject: requireString(args, 'subject'),
+        body_text: requireString(args, 'body_text'),
+      }
+      const path = `/api/v1/${entityType}s/${entityId}/email-messages`
+      const response = await composeEntityEmailMessage(
+        syntheticRequest('POST', path, body, { 'idempotency-key': resolveIdempotencyKey(args) }),
+        db,
+        orgId,
+        entityType,
+        entityId,
+        role,
+        requestId,
+      )
+      return await toolResultFromHttp(response)
+    }
+
+    case 'reply_email': {
+      if (auth.actorType === 'api_key') {
+        throw new ApiError(403, 'FORBIDDEN', 'API keys cannot reply to personal mailbox emails')
+      }
+      if (role === 'billing' || role === 'readonly') {
+        throw new ApiError(403, 'FORBIDDEN', 'This membership cannot reply to emails')
+      }
+      const messageId = parseUuid(requireString(args, 'message_id'), 'message_id')
+      const path = `/api/v1/email-messages/${messageId}/reply`
+      const body = {
+        body_text: requireString(args, 'body_text'),
+        ...(typeof args.reply_all === 'boolean' ? { reply_all: args.reply_all } : {}),
+      }
+      const response = await handleEmailMessages(
+        syntheticRequest('POST', path, body, { 'idempotency-key': resolveIdempotencyKey(args) }),
+        db,
+        path,
+        orgId,
+        role,
+        requestId,
+      )
+      return await toolResultFromHttp(response)
+    }
+
+    case 'list_entity_documents': {
+      const entityType = requireString(args, 'entity_type')
+      const entityId = parseUuid(requireString(args, 'entity_id'), 'entity_id')
+      const path = `/api/v1/entities/${entityType}/${entityId}/documents`
+      const response = await handleDocuments(
+        syntheticRequest('GET', path),
+        db,
+        path,
+        orgId,
+        role,
+        requestId,
+      )
+      return await toolResultFromHttp(response)
+    }
+
+    case 'list_playbooks': {
+      const path = `/api/v1/playbooks${optionalQuery(args, ['limit', 'is_active'])}`
+      const response = await handlePlaybooks(
+        syntheticRequest('GET', path),
+        db,
+        '/api/v1/playbooks',
+        orgId,
+        role,
+        requestId,
+      )
+      return await toolResultFromHttp(response)
+    }
+
+    case 'get_playbook': {
+      const id = parseUuid(requireString(args, 'id'), 'id')
+      const path = `/api/v1/playbooks/${id}`
+      const response = await handlePlaybooks(
+        syntheticRequest('GET', path),
+        db,
+        path,
+        orgId,
+        role,
+        requestId,
+      )
+      return await toolResultFromHttp(response)
+    }
+
+    case 'list_notifications': {
+      if (auth.actorType === 'api_key') {
+        throw new ApiError(403, 'FORBIDDEN', 'API keys cannot read user notifications')
+      }
+      const path = `/api/v1/me/notifications${optionalQuery(args, ['limit'])}`
+      const response = await handleNotifications(
+        syntheticRequest('GET', path),
+        db,
+        '/api/v1/me/notifications',
+        orgId,
+        role,
+        requestId,
+      )
+      return await toolResultFromHttp(response)
+    }
+
+    default:
+      return null
+  }
+}

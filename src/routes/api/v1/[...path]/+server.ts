@@ -30,6 +30,14 @@ async function proxy(event: Parameters<RequestHandler>[0]): Promise<Response> {
 	// Raw pathname, not `event.params.path`: params are percent-decoded, so `..%2F`
 	// would become a real dot segment and escape the upstream base.
 	const pathname = event.url.pathname;
+	if (pathname === '/api/v1/internal' || pathname.startsWith('/api/v1/internal/')) {
+		return new Response(
+			JSON.stringify({
+				error: { code: 'NOT_FOUND', message: 'Route not found' }
+			}),
+			{ status: 404, headers: { 'content-type': 'application/json; charset=utf-8' } }
+		);
+	}
 	const target = buildApiV1ProxyUrl(upstream, pathname, event.url.search);
 	if (!target) {
 		return new Response(
