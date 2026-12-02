@@ -101,6 +101,9 @@ export type InboundImapMessage = {
   body_truncated: boolean
   imap_uid: number | null
   attachments: MailboxAttachmentMeta[]
+  auto_submitted?: string | null
+  precedence?: string | null
+  list_id?: string | null
 }
 
 export class ImapSyncError extends Error {
@@ -1444,6 +1447,9 @@ function parseFetchBlockToMessage(
     body_truncated: truncated,
     imap_uid: uid,
     attachments: decoded.attachments,
+    auto_submitted: headers['auto-submitted']?.trim() || null,
+    precedence: headers['precedence']?.trim() || null,
+    list_id: headers['list-id']?.trim() || null,
   }
 }
 

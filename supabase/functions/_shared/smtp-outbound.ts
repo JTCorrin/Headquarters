@@ -44,7 +44,10 @@ export type SmtpSendOptions = {
   password?: string
   auth?: SmtpAuth
   from: string
-  to: string
+  to: string | string[]
+  cc?: string[]
+  replyTo?: string | null
+  autoSubmitted?: string | null
   subject: string
   bodyText: string
   bodyHtml?: string | null
@@ -184,7 +187,10 @@ function buildMimeBodyPart(options: {
 
 export function buildMimeMessage(options: {
   from: string
-  to: string
+  to: string | string[]
+  cc?: string[]
+  replyTo?: string | null
+  autoSubmitted?: string | null
   subject: string
   bodyText: string
   bodyHtml?: string | null
@@ -194,8 +200,15 @@ export function buildMimeMessage(options: {
   references?: string | null
   date?: Date
 }): string {
+  const toHeader = Array.isArray(options.to) ? options.to.join(', ') : options.to
+  const ccHeader = options.cc && options.cc.length > 0 ? options.cc.join(', ') : ''
+  const replyToHeader = options.replyTo?.trim() ?? ''
+  const autoSubmittedHeader = options.autoSubmitted?.trim() ?? ''
   assertHeaderSafe('From', options.from)
-  assertHeaderSafe('To', options.to)
+  assertHeaderSafe('To', toHeader)
+  if (ccHeader) assertHeaderSafe('Cc', ccHeader)
+  if (replyToHeader) assertHeaderSafe('Reply-To', replyToHeader)
+  if (autoSubmittedHeader) assertHeaderSafe('Auto-Submitted', autoSubmittedHeader)
   assertHeaderSafe('Message-ID', options.messageId)
   assertHeaderSafe('In-Reply-To', options.inReplyTo ?? '')
   assertHeaderSafe('References', options.references ?? '')
@@ -206,10 +219,13 @@ export function buildMimeMessage(options: {
   const messageId = formatMessageIdHeader(options.messageId)
   const lines: string[] = [
     `From: ${options.from}`,
-    `To: ${options.to}`,
+    `To: ${toHeader}`,
+    ...(ccHeader ? [`Cc: ${ccHeader}`] : []),
+    ...(replyToHeader ? [`Reply-To: ${replyToHeader}`] : []),
     `Subject: ${encodeHeaderUtf8(options.subject)}`,
     `Date: ${date}`,
     `Message-ID: ${messageId}`,
+    ...(autoSubmittedHeader ? [`Auto-Submitted: ${autoSubmittedHeader}`] : []),
     'MIME-Version: 1.0',
   ]
   const inReplyTo = options.inReplyTo?.trim()
@@ -639,10 +655,26 @@ export async function sendSmtpMail(
   }
 
   const envelopeFrom = envelopeAddress(options.from)
-  const envelopeTo = envelopeAddress(options.to)
+  const toList = Array.isArray(options.to) ? options.to : [options.to]
+  const rawRecipients = [...toList, ...(options.cc ?? [])]
+  const envelopeRecipients: string[] = []
+  const seenRecipients = new Set<string>()
+  for (const raw of rawRecipients) {
+    const addr = envelopeAddress(raw)
+    const lower = addr.toLowerCase()
+    if (seenRecipients.has(lower)) continue
+    seenRecipients.add(lower)
+    envelopeRecipients.push(addr)
+  }
+  if (envelopeRecipients.length === 0) {
+    throw new SmtpSendError('smtp_address_invalid', 'At least one recipient is required', 'envelope')
+  }
   const mime = buildMimeMessage({
     from: options.from,
     to: options.to,
+    cc: options.cc,
+    replyTo: options.replyTo,
+    autoSubmitted: options.autoSubmitted,
     subject: options.subject,
     bodyText: options.bodyText,
     bodyHtml: options.bodyHtml,
@@ -679,8 +711,10 @@ export async function sendSmtpMail(
 
     await session.writeLine(`MAIL FROM:<${envelopeFrom}>`)
     await session.expect([250], 'SMTP MAIL FROM')
-    await session.writeLine(`RCPT TO:<${envelopeTo}>`)
-    await session.expect([250, 251], 'SMTP RCPT TO')
+    for (const rcpt of envelopeRecipients) {
+      await session.writeLine(`RCPT TO:<${rcpt}>`)
+      await session.expect([250, 251], 'SMTP RCPT TO')
+    }
     await session.writeLine('DATA')
     await session.expect([354], 'SMTP DATA')
 

@@ -5,6 +5,7 @@
  */
 import { createClient } from "@supabase/supabase-js";
 import { authorizeCronRequest } from "../_shared/cron-auth.ts";
+import { runAgentEmailSyncCycle } from "../_shared/agent-email-runner.ts";
 import { runMailboxSyncCycle } from "../api-v1/email-messages.ts";
 
 Deno.serve(async (req) => {
@@ -78,11 +79,35 @@ Deno.serve(async (req) => {
     results.push({ mailbox_id: id, ...result });
   }
 
+  // Also poll due organisation Agent Email inboxes for inbound member emails.
+  const agentResults = [];
+  const { data: dueAgents, error: agentListError } = await service.rpc(
+    "list_agent_email_accounts_due_for_sync",
+    { p_limit: 10 },
+  );
+  if (agentListError) {
+    console.error("list_agent_email_accounts_due_for_sync failed", {
+      code: agentListError.code,
+    });
+  } else {
+    const agentRows = (Array.isArray(dueAgents) ? dueAgents : []) as Array<
+      Record<string, unknown>
+    >;
+    for (const row of agentRows) {
+      const id = String(row.id ?? "");
+      if (!id) continue;
+      const result = await runAgentEmailSyncCycle(id, `${holder}:agent:${id}`);
+      agentResults.push({ account_id: id, ...result });
+    }
+  }
+
   return new Response(
     JSON.stringify({
       data: {
         scanned: mailboxes.length,
         results,
+        agent_scanned: agentResults.length,
+        agent_results: agentResults,
       },
     }),
     {
