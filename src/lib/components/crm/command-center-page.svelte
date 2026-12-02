@@ -103,13 +103,11 @@
 		},
 		{
 			label: 'Recurring revenue summary',
-			prompt:
-				'Summarize active recurring invoice schedules with clients, cadence, and amounts.'
+			prompt: 'Summarize active recurring invoice schedules with clients, cadence, and amounts.'
 		},
 		{
 			label: 'Bills & receipts check',
-			prompt:
-				'Review recent vendor bills and check which ones have uploaded receipt attachments.'
+			prompt: 'Review recent vendor bills and check which ones have uploaded receipt attachments.'
 		}
 	];
 

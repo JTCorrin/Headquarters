@@ -365,7 +365,11 @@
 					</div>
 				</section>
 
-				<section class="scroll-mt-6 space-y-4" id="invoice-email" data-testid="org-invoice-email-section">
+				<section
+					class="scroll-mt-6 space-y-4"
+					id="invoice-email"
+					data-testid="org-invoice-email-section"
+				>
 					<div>
 						<h2 class="text-lg font-semibold tracking-tight">Invoice email</h2>
 						<p class="text-sm text-muted-foreground">
@@ -406,7 +410,10 @@
 								{/if}
 							</p>
 							{#if invoiceEmailAccount.copy_enabled && invoiceEmailAccount.copy_recipients.length > 0}
-								<p class="text-sm text-muted-foreground" data-testid="org-invoice-email-copy-summary">
+								<p
+									class="text-sm text-muted-foreground"
+									data-testid="org-invoice-email-copy-summary"
+								>
 									Third-party copy: {invoiceEmailAccount.copy_recipients.join(', ')}
 								</p>
 							{/if}

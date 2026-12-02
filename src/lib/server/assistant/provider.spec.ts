@@ -95,16 +95,14 @@ describe('assistant server provider resolution', () => {
 	});
 
 	it('throws 409 AI_PROVIDER_NOT_CONFIGURED when api-v1 reports no active org integration and no env fallback exists', async () => {
-		const fetchImpl = vi
-			.fn<typeof fetch>()
-			.mockResolvedValue(
-				new Response(
-					JSON.stringify({
-						error: { code: 'CONFLICT', message: 'No active AI integration is connected' }
-					}),
-					{ status: 409, headers: { 'content-type': 'application/json' } }
-				)
-			);
+		const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+			new Response(
+				JSON.stringify({
+					error: { code: 'CONFLICT', message: 'No active AI integration is connected' }
+				}),
+				{ status: 409, headers: { 'content-type': 'application/json' } }
+			)
+		);
 
 		await expect(
 			resolveOrgAiTransport({ accessToken: 'jwt', orgId: 'org-1', fetchImpl })
