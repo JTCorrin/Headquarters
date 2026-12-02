@@ -205,7 +205,24 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	let body: AssistantChatRequestBody;
 	try {
 		body = (await request.json()) as AssistantChatRequestBody;
-	} catch {
+	} catch (error) {
+		const status =
+			error && typeof error === 'object' && 'status' in error
+				? Number((error as { status?: unknown }).status)
+				: NaN;
+		const message = error instanceof Error ? error.message : String(error ?? '');
+		if (
+			status === 413 ||
+			/body_size_limit|payload too large|content-length.*exceeds/i.test(message)
+		) {
+			console.error('Assistant chat request exceeded body size limit', { message });
+			return jsonError(
+				413,
+				'PAYLOAD_TOO_LARGE',
+				'This conversation payload exceeded the server request size limit. Start a new chat or raise BODY_SIZE_LIMIT on the server.'
+			);
+		}
+		console.error('Assistant chat request JSON parse failed', { message });
 		return jsonError(400, 'BAD_REQUEST', 'Request body must be valid JSON');
 	}
 

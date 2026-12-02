@@ -1,3 +1,5 @@
+import { isToolUIPart, type UIMessage } from 'ai';
+
 /**
  * Tool governance & UX metadata for the Headquarters AI Business Assistant.
  *
@@ -266,4 +268,127 @@ export function extractMcpToolErrorMessage(output: unknown): string | null {
 	}
 
 	return 'Action failed on the server.';
+}
+
+const DEFAULT_MAX_TOOL_TEXT_CHARS = 32_768;
+const DEFAULT_MAX_RECENT_TOOL_CHARS = 24_000;
+const DEFAULT_MAX_OLDER_TOOL_CHARS = 4_000;
+
+function compactJsonOrTruncate(text: string, maxChars: number): string {
+	let compacted = text;
+	const trimmed = text.trim();
+	if (
+		(trimmed.startsWith('{') && trimmed.endsWith('}')) ||
+		(trimmed.startsWith('[') && trimmed.endsWith(']'))
+	) {
+		try {
+			compacted = JSON.stringify(JSON.parse(trimmed));
+		} catch {
+			// Keep original text if not valid JSON.
+		}
+	}
+	if (compacted.length <= maxChars) return compacted;
+	return `${compacted.slice(0, maxChars)}\n… [truncated ${compacted.length - maxChars} chars]`;
+}
+
+/**
+ * Strips redundant `structuredContent` duplicates from successful MCP tool
+ * outputs and minifies pretty-printed JSON text so conversation payloads stay
+ * compact (preventing `@sveltejs/adapter-node` 512K `BODY_SIZE_LIMIT` 413s).
+ * Error outputs (`isError: true`) are preserved intact so UI error pills keep
+ * full structured field diagnostics.
+ */
+export function compactMcpToolOutput(
+	output: unknown,
+	maxTextChars = DEFAULT_MAX_TOOL_TEXT_CHARS
+): unknown {
+	if (!output || typeof output !== 'object' || Array.isArray(output)) {
+		if (typeof output === 'string' && output.length > maxTextChars) {
+			return compactJsonOrTruncate(output, maxTextChars);
+		}
+		return output;
+	}
+
+	if (isMcpToolError(output)) {
+		return output;
+	}
+
+	const rec = output as Record<string, unknown>;
+	if (Array.isArray(rec.content)) {
+		const nextContent = rec.content.map((item) => {
+			if (
+				item &&
+				typeof item === 'object' &&
+				!Array.isArray(item) &&
+				(item as { type?: unknown }).type === 'text' &&
+				typeof (item as { text?: unknown }).text === 'string'
+			) {
+				const textItem = item as { type: 'text'; text: string };
+				return {
+					...textItem,
+					text: compactJsonOrTruncate(textItem.text, maxTextChars)
+				};
+			}
+			return item;
+		});
+		return {
+			content: nextContent,
+			isError: false
+		};
+	}
+
+	return output;
+}
+
+/**
+ * Produces a lightweight copy of UIMessages suitable for POSTing to
+ * `/api/assistant/chat` without mutating the rendered UI state:
+ * - Drops UI-only `data-spec` json-render patch parts (ignored by the LLM).
+ * - Compacts resolved tool outputs (strips duplicate `structuredContent` and
+ *   trims oversized historical tool blobs from older turns).
+ * - Preserves all `approval-requested` and `approval-responded` parts untouched.
+ */
+export function compactMessagesForRequest(
+	messages: UIMessage[],
+	options?: { maxRecentToolChars?: number; maxOlderToolChars?: number }
+): UIMessage[] {
+	const maxRecent = options?.maxRecentToolChars ?? DEFAULT_MAX_RECENT_TOOL_CHARS;
+	const maxOlder = options?.maxOlderToolChars ?? DEFAULT_MAX_OLDER_TOOL_CHARS;
+	const lastMessageIndex = messages.length - 1;
+
+	return messages.map((message, messageIndex) => {
+		if (
+			message.role !== 'assistant' ||
+			!Array.isArray(message.parts) ||
+			message.parts.length === 0
+		) {
+			return message;
+		}
+
+		const isRecent = messageIndex >= lastMessageIndex - 1;
+		const charBudget = isRecent ? maxRecent : maxOlder;
+		const nextParts: UIMessage['parts'] = [];
+
+		for (const part of message.parts) {
+			if ((part as { type?: unknown }).type === 'data-spec') {
+				continue;
+			}
+			if (isToolUIPart(part)) {
+				const rec = part as unknown as Record<string, unknown>;
+				if (rec.state === 'output-available' && 'output' in rec) {
+					nextParts.push({
+						...rec,
+						output: compactMcpToolOutput(rec.output, charBudget)
+					} as unknown as UIMessage['parts'][number]);
+					continue;
+				}
+			}
+			nextParts.push(part);
+		}
+
+		return {
+			...message,
+			parts: nextParts
+		};
+	});
 }

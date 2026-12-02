@@ -53,8 +53,17 @@ describe('assistant MCP tool schema sanitization & error formatting', () => {
 		});
 	});
 
-	it('rewrites MCP tool inputSchemas in place while preserving execute handlers', () => {
-		const execute = async () => ({ ok: true });
+	it('rewrites MCP tool inputSchemas and compacts successful MCP outputs while preserving isError payloads', async () => {
+		const rawSuccess = {
+			content: [{ type: 'text', text: JSON.stringify({ data: [{ id: '1' }] }, null, 2) }],
+			structuredContent: { data: [{ id: '1' }] },
+			isError: false
+		};
+		const rawError = {
+			content: [{ type: 'text', text: '{"error":{"message":"Validation failed"}}' }],
+			structuredContent: { error: { code: 'VALIDATION_ERROR', message: 'Validation failed' } },
+			isError: true
+		};
 		const tools = sanitizeMcpTools({
 			create_email_template: {
 				description: 'Create template',
@@ -62,11 +71,22 @@ describe('assistant MCP tool schema sanitization & error formatting', () => {
 					type: 'object',
 					properties: { merge_schema: { type: 'array' } }
 				}),
-				execute
+				execute: async () => rawSuccess
+			},
+			failing_tool: {
+				description: 'Failing tool',
+				inputSchema: jsonSchema({ type: 'object', properties: {} }),
+				execute: async () => rawError
 			}
 		});
 
-		expect(tools.create_email_template.execute).toBe(execute);
+		const compacted = await tools.create_email_template.execute?.({}, {} as never);
+		expect(compacted).toEqual({
+			content: [{ type: 'text', text: '{"data":[{"id":"1"}]}' }],
+			isError: false
+		});
+		const errored = await tools.failing_tool.execute?.({}, {} as never);
+		expect(errored).toEqual(rawError);
 		expect((tools.create_email_template.inputSchema as { jsonSchema: unknown }).jsonSchema).toEqual(
 			{
 				type: 'object',

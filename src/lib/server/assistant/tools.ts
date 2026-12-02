@@ -1,4 +1,7 @@
 import { isToolUIPart, jsonSchema, type JSONSchema7, type ToolSet, type UIMessage } from 'ai';
+import { compactMcpToolOutput } from '$lib/assistant/policy.js';
+
+export { compactMcpToolOutput };
 
 /**
  * Recursively normalizes JSON Schema nodes from MCP tool definitions so every
@@ -74,11 +77,29 @@ export function sanitizeMcpTools<T extends ToolSet>(tools: T): T {
 				? (toolDef.inputSchema as { jsonSchema?: unknown }).jsonSchema
 				: null;
 
+		const rawExecute =
+			toolDef &&
+			typeof toolDef === 'object' &&
+			'execute' in toolDef &&
+			typeof toolDef.execute === 'function'
+				? (toolDef.execute as (...args: unknown[]) => Promise<unknown>)
+				: null;
+
+		const wrappedExecute = rawExecute
+			? async (...args: unknown[]) => compactMcpToolOutput(await rawExecute(...args))
+			: undefined;
+
 		if (rawSchema && typeof rawSchema === 'object') {
 			const cleaned = sanitizeToolJsonSchema(rawSchema) as JSONSchema7;
 			sanitized[name] = {
 				...toolDef,
-				inputSchema: jsonSchema(cleaned)
+				inputSchema: jsonSchema(cleaned),
+				...(wrappedExecute ? { execute: wrappedExecute } : {})
+			};
+		} else if (wrappedExecute) {
+			sanitized[name] = {
+				...toolDef,
+				execute: wrappedExecute
 			};
 		} else {
 			sanitized[name] = toolDef;

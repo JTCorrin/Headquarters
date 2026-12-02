@@ -14,7 +14,11 @@
 	import type { ApiV1Client } from '$lib/api/v1/client.js';
 	import type { ApiAssistantThread } from '$lib/api/v1/types.js';
 	import { getAuthSession } from '$lib/auth/index.js';
-	import { isMcpToolError, isMutatingTool } from '$lib/assistant/policy.js';
+	import {
+		compactMessagesForRequest,
+		isMcpToolError,
+		isMutatingTool
+	} from '$lib/assistant/policy.js';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import * as Popover from '$lib/components/ui/popover/index.js';
 	import { cn } from '$lib/utils.js';
@@ -202,6 +206,15 @@
 			membershipId: membershipId ?? undefined,
 			role,
 			pageContext: pageContext ?? undefined
+		}),
+		prepareSendMessagesRequest: ({ id, messages, body, trigger, messageId }) => ({
+			body: {
+				...body,
+				id,
+				messages: compactMessagesForRequest(messages),
+				trigger,
+				messageId
+			}
 		})
 	});
 

@@ -1,7 +1,10 @@
+import type { UIMessage } from 'ai';
 import { describe, expect, it } from 'vitest';
 import { assistantCatalog, buildAssistantCatalogPrompt } from './catalog.js';
 import {
 	approvalReasonForTool,
+	compactMcpToolOutput,
+	compactMessagesForRequest,
 	extractMcpToolErrorMessage,
 	isMcpToolError,
 	isMutatingTool,
@@ -126,5 +129,70 @@ describe('assistant catalog & policy', () => {
 				content: [{ type: 'text', text: 'Unexpected upstream failure' }]
 			})
 		).toBe('Unexpected upstream failure');
+	});
+
+	it('compacts outgoing chat messages by stripping data-spec patches and duplicate structuredContent while preserving approvals', () => {
+		const hugePayload = { items: Array.from({ length: 120 }, (_, i) => ({ id: i, name: 'Acme' })) };
+		const messages: UIMessage[] = [
+			{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'List everything' }] },
+			{
+				id: 'a1',
+				role: 'assistant',
+				parts: [
+					{
+						type: 'dynamic-tool',
+						toolName: 'list_invoices',
+						toolCallId: 'tc-old',
+						state: 'output-available',
+						input: {},
+						output: {
+							content: [{ type: 'text', text: JSON.stringify(hugePayload, null, 2) }],
+							structuredContent: hugePayload,
+							isError: false
+						}
+					} as unknown as UIMessage['parts'][number],
+					{
+						type: 'data-spec',
+						data: { type: 'patch', patch: { op: 'add', path: '/root', value: 'root' } }
+					} as unknown as UIMessage['parts'][number]
+				]
+			},
+			{ id: 'u2', role: 'user', parts: [{ type: 'text', text: 'Record payments' }] },
+			{
+				id: 'a2',
+				role: 'assistant',
+				parts: [
+					{
+						type: 'dynamic-tool',
+						toolName: 'create_payment',
+						toolCallId: 'tc-pay',
+						state: 'approval-responded',
+						input: { direction: 'inbound', amount_cents: 5000 },
+						approval: { id: 'ap-1', approved: true }
+					} as unknown as UIMessage['parts'][number]
+				]
+			}
+		];
+
+		const compacted = compactMessagesForRequest(messages, {
+			maxRecentToolChars: 1000,
+			maxOlderToolChars: 200
+		});
+
+		const olderParts = compacted[1].parts as Array<Record<string, unknown>>;
+		expect(olderParts).toHaveLength(1); // data-spec stripped
+		const olderOutput = olderParts[0].output as {
+			content: Array<{ text: string }>;
+			structuredContent?: unknown;
+		};
+		expect(olderOutput.structuredContent).toBeUndefined();
+		expect(olderOutput.content[0].text).toContain('[truncated');
+		// Original messages were not mutated
+		expect(messages[1].parts as Array<Record<string, unknown>>).toHaveLength(2);
+		// Active approval-responded part preserved untouched
+		expect(compacted[3]).toEqual(messages[3]);
+		// Direct helper preserves error payloads
+		const errOut = { isError: true, structuredContent: { error: { message: 'Boom' } } };
+		expect(compactMcpToolOutput(errOut)).toEqual(errOut);
 	});
 });
