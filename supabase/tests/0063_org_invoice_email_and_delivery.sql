@@ -36,7 +36,7 @@ select ok(
 select ok(
   has_function_privilege(
     'authenticated',
-    'public.upsert_org_invoice_email_account(uuid, text, text, text, text, integer, text, text, text, text, text)',
+    'public.upsert_org_invoice_email_account(uuid, text, text, text, text, integer, text, text, text, text, text, boolean, text[], text, text)',
     'execute'
   ),
   'authenticated can upsert_org_invoice_email_account'
