@@ -64,7 +64,7 @@ export default defineConfig({
 				'@/*': './src/lib/*'
 			},
 
-			// Node adapter for Railway (and similar Node hosts).
+			// Node adapter for self-hosted Node and Docker deployments.
 			// See https://svelte.dev/docs/kit/adapter-node
 			adapter: adapter()
 		})
