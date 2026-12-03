@@ -4,8 +4,7 @@
 	import { page } from '$app/state';
 	import { env } from '$env/dynamic/public';
 	import type { Session } from '@supabase/supabase-js';
-	import { setContext, untrack, type Snippet } from 'svelte';
-	import { HOSTED_BILLING_CONTEXT } from '$lib/hosted/context.js';
+	import { untrack, type Snippet } from 'svelte';
 	import { resolveApiV1BaseUrl } from '$lib/api/v1/base-url.js';
 	import { createApiV1Client, setApiV1Client } from '$lib/api/v1/index.js';
 	import { themePreferenceFromApi, toOrgMembershipSummary } from '$lib/api/v1/mappers.js';
@@ -60,10 +59,6 @@
 		getAccessToken: () => untrack(() => auth.accessToken)
 	});
 
-	setContext(
-		HOSTED_BILLING_CONTEXT,
-		['true', '1', 'yes'].includes(env.PUBLIC_HOSTED_BILLING ?? '')
-	);
 	setOrgSession(orgSession);
 	setAuthSession(auth);
 	setApiV1Client(api);
@@ -155,7 +150,6 @@
 	$effect(() => {
 		if (!auth.enabled || !auth.ready) return;
 		const path = page.url.pathname;
-		if (path === '/billing') return;
 		const acceptingInvitation = path === '/invite/accept';
 		const invitingTeam = path === '/onboarding/invite-team';
 

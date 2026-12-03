@@ -1,8 +1,6 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import { getContext, type Snippet } from 'svelte';
-	import { HOSTED_BILLING_CONTEXT } from '$lib/hosted/context.js';
-	const hostedBilling = getContext<boolean | undefined>(HOSTED_BILLING_CONTEXT);
+	import type { Snippet } from 'svelte';
 	import { get } from 'svelte/store';
 	import { defaults, superForm } from 'sveltekit-superforms';
 	import { zod4 } from 'sveltekit-superforms/adapters';
@@ -106,19 +104,13 @@
 
 	let classicSidebarOpen = $state(false);
 
-	const effectiveNavGroups = $derived(
-		hostedBilling
-			? [...(navGroups ?? []), { items: [{ label: 'Hosted billing', href: '/billing' }] }]
-			: navGroups
-	);
-
-	const hasNav = $derived(Boolean(orgName && effectiveNavGroups && effectiveNavGroups.length > 0));
+	const hasNav = $derived(Boolean(orgName && navGroups && navGroups.length > 0));
 	const showNav = $derived(hasNav && (!minimalChrome || classicSidebarOpen));
 </script>
 
 <AppSidebarFrame
 	{orgName}
-	groups={effectiveNavGroups}
+	groups={navGroups}
 	{showNav}
 	showTrigger={false}
 	class={cn('h-svh overflow-hidden', className)}
@@ -162,8 +154,8 @@
 					<span class="hidden sm:inline">Assistant</span>
 				</Button>
 			{/if}
-			{#if minimalChrome && hasNav && effectiveNavGroups}
-				<WorkspacePagesToggle groups={effectiveNavGroups} bind:showSidebar={classicSidebarOpen} />
+			{#if minimalChrome && hasNav && navGroups}
+				<WorkspacePagesToggle groups={navGroups} bind:showSidebar={classicSidebarOpen} />
 			{/if}
 			{#if showNotifications && resolvedApi}
 				<NotificationsBell api={resolvedApi} orgId={currentOrgId} />

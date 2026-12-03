@@ -38,7 +38,7 @@ export function isOnboardingPath(pathname: string): boolean {
  * Keep in sync with `src/lib/org/nav.ts` as routes come online.
  */
 export function requiresSelectedOrg(pathname: string): boolean {
-	if (pathname === '/select-org' || pathname === '/billing') return false;
+	if (pathname === '/select-org') return false;
 	if (pathname === '/') return true;
 	if (pathname.startsWith('/org/')) return true;
 	if (pathname === '/settings' || pathname.startsWith('/settings/')) return true;
