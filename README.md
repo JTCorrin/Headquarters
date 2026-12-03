@@ -1,25 +1,50 @@
 # Headquarters
 
-Multi-tenant CRM for contacts, leads, clients, quotes, invoices, bills, payments, products, projects, meetings, email, campaigns, and playbooks.
+Open-source, self-hosted CRM with a built-in AI Assistant — licensed under the [MIT License](LICENSE).
 
-Built with **SvelteKit** and **Supabase** (Auth, Postgres, Storage, Edge Functions). The product API is `/api/v1`, served by the `api-v1` Edge Function and proxied same-origin by the SvelteKit app.
+Manage contacts, leads, clients, products, quotes, invoices, recurring invoices, bills, client payments, projects, tasks, notes, meetings, email, campaigns, and playbooks across multiple organisations with full row-level security.
 
-## Stack
+## Highlights
 
-- SvelteKit 2 + Svelte 5 + Vite + Tailwind 4, built with `@sveltejs/adapter-node`
-- Supabase local stack via the [Supabase CLI](https://supabase.com/docs/guides/cli) (Docker)
-- Edge Functions (Deno) in `supabase/functions`: `api-v1` (router) plus cron workers `mailbox-sync`, `jobs-recurring-invoices`, `jobs-playbooks`, `jobs-campaigns`
-- Postgres schema and RLS in `supabase/migrations`, pgTAP tests in `supabase/tests`
+- **Built-in AI Assistant** — Chat with your CRM using your own provider (OpenAI, Anthropic, Google Gemini, OpenRouter, or any OpenAI-compatible endpoint). Tool actions respect each user's role, require inline approval for sensitive writes, and keep conversations private per member.
+- **Agent Email (optional)** — Give your organisation's assistant its own SMTP/IMAP address under **Organisation → Integrations** so users can ask it to email colleagues or themselves, and optionally let it react to incoming emails from organisation members.
+- **Quotes, Invoices, Bills & Accountant Workflow** — Full quote → invoice → payment lifecycle, recurring invoice schedules, optional automatic BCC/separate invoice copies to your accountant, and a restricted `billing` (Accountant) role with private AI Assistant access.
+- **Email, Calendar, Campaigns & Playbooks** — Connect personal IMAP/SMTP (or Gmail / Microsoft 365 OAuth) mailboxes, Google Calendar / CalDAV sync, campaign queues, and automated playbooks.
+- **100% Self-Hosted, No Paywalls** — Unlimited organisations, unlimited seats, no Stripe SaaS billing or license keys.
 
-## Prerequisites
+## Architecture
+
+```text
+Browser
+  │
+  ▼ HTTPS (Reverse proxy: Caddy / Nginx / Traefik)
+  ├──► Headquarters (SvelteKit Node server / Docker, port 3000)
+  │      ├── Same-origin proxy `/api/v1/*` ──► Supabase Edge Function `api-v1`
+  │      ├── AI Assistant `/api/assistant/chat` ──► Configured LLM provider + `api-v1` MCP
+  │      └── Health probe `/api/health`
+  │
+  └──► Supabase Kong API Gateway (port 8000 / 54321 locally)
+         ├── GoTrue Auth (`/auth/v1`)
+         ├── Storage (`/storage/v1`, signed URLs for org assets & documents)
+         ├── Edge Runtime (Deno: `api-v1`, `mailbox-sync`, `jobs-recurring-invoices`, `jobs-campaigns`, `jobs-playbooks`)
+         └── PostgreSQL 17 (RLS, Vault, `pg_cron`, `pg_net`)
+```
+
+**Tech stack:** SvelteKit 2 + Svelte 5 + Tailwind CSS 4 (`@sveltejs/adapter-node`), Supabase (Postgres 17, Auth, Storage, Deno Edge Functions), pgTAP, Vitest, Playwright.
+
+---
+
+## Quick Start (Local Development)
+
+### Prerequisites
 
 - [Docker](https://docs.docker.com/get-docker/) with the daemon running
 - [Node.js](https://nodejs.org/) 22+
-- [pnpm](https://pnpm.io/) 10 — the exact version is pinned in `package.json` (`packageManager`). Run `corepack enable` once and Corepack picks it up automatically instead of whatever pnpm is installed globally.
-- [Supabase CLI](https://supabase.com/docs/guides/cli/getting-started) 2.111 or newer (CI pins 2.111.0)
-- Optional: [Deno](https://deno.com/) 2.x, only for linting/testing Edge Functions (CI uses 2.9.4)
+- [pnpm](https://pnpm.io/) 10 — pinned via `packageManager` in `package.json`; run `corepack enable` once
+- [Supabase CLI](https://supabase.com/docs/guides/cli/getting-started) 2.111+
+- Optional: [Deno](https://deno.com/) 2.x (only for linting/testing Edge Functions locally)
 
-## Getting started
+### Start the stack
 
 ```sh
 git clone https://github.com/JTCorrin/Headquarters.git
@@ -28,152 +53,205 @@ corepack enable
 ./scripts/dev-up.sh
 ```
 
-`dev-up.sh` is idempotent. It:
+`dev-up.sh` is idempotent and will:
 
-1. checks prerequisites and runs `pnpm install` if `node_modules` is missing;
-2. runs `supabase start`, and `supabase db reset --local` (migrations + `supabase/seed.sql`) on the first run or with `--reset`;
-3. creates `.env` from `.env.example` if needed and writes `PUBLIC_SUPABASE_URL` / `PUBLIC_SUPABASE_ANON_KEY` from `supabase status` (no hand-copying; the service-role key is never written);
-4. runs `supabase functions serve` in the background (log in `.local/api-v1.log`);
-5. starts the app with `pnpm dev --host 127.0.0.1`.
+1. Run `pnpm install` if `node_modules` is missing.
+2. Start the local Supabase Docker stack (`supabase start`) and run migrations + seed on the first run.
+3. Create `.env` from [`.env.example`](.env.example), fill in `PUBLIC_SUPABASE_URL` / `PUBLIC_SUPABASE_ANON_KEY`, and generate a matching `ASSISTANT_INTERNAL_SECRET` in both `.env` and `supabase/functions/.env`.
+4. Serve all Edge Functions (`supabase functions serve`, logs in `.local/api-v1.log`).
+5. Start SvelteKit at `http://127.0.0.1:5173`.
 
-Open [http://127.0.0.1:5173](http://127.0.0.1:5173) and sign up. Local Auth requires email confirmation: open the local mail inbox at [http://127.0.0.1:54324](http://127.0.0.1:54324), click the confirmation link, then create an organisation in onboarding.
+Open [http://127.0.0.1:5173](http://127.0.0.1:5173) and sign up. Local Auth requires email confirmation: open Mailpit at [http://127.0.0.1:54324](http://127.0.0.1:54324), confirm your address, and create your first organisation in onboarding.
 
-Useful commands:
+### Useful dev commands
 
 ```sh
 pnpm dev:stack                  # same as ./scripts/dev-up.sh
 pnpm dev:stack:reset            # wipe local DB (migrations + seed), then start
 ./scripts/dev-up.sh --no-app    # backend only; run `pnpm dev --host 127.0.0.1` yourself
-./scripts/dev-status.sh         # URLs and a truncated anon key
-./scripts/dev-down.sh           # stop functions serve + `supabase stop` (data volumes kept)
+./scripts/dev-status.sh         # print URLs and truncated anon key
+./scripts/dev-down.sh           # stop functions serve + `supabase stop` (keeps DB volumes)
 ```
 
-### Local URLs
+| Local Service       | URL                    |
+| ------------------- | ---------------------- |
+| Headquarters App    | http://127.0.0.1:5173  |
+| Supabase API (Kong) | http://127.0.0.1:54321 |
+| Supabase Studio     | http://127.0.0.1:54323 |
+| Mailpit (dev inbox) | http://127.0.0.1:54324 |
+| Postgres            | 127.0.0.1:54322        |
 
-| Service      | URL                    |
-| ------------ | ---------------------- |
-| App          | http://127.0.0.1:5173  |
-| Supabase API | http://127.0.0.1:54321 |
-| Studio       | http://127.0.0.1:54323 |
-| Mail inbox   | http://127.0.0.1:54324 |
-| Postgres     | 127.0.0.1:54322        |
+---
 
-### Configuration and optional integrations
+## Self-Hosting Guide (Production)
 
-Core CRM works with the defaults written by `dev-up.sh`. [`.env.example`](.env.example) documents every environment variable the app and functions read, grouped by where it belongs:
+Headquarters runs as a standard Node.js / Docker web server in front of either a **self-hosted Supabase** stack (Docker Compose) or a **managed Supabase** project.
 
-- **Root `.env`** — SvelteKit app settings (`PUBLIC_*`, `API_V1_UPSTREAM`, hosted-billing keys) and Supabase CLI `env()` values such as Google/Azure login credentials. `dev-up.sh` never overwrites values you set.
-- **`supabase/functions/.env`** — Edge Function secrets (mailbox and calendar OAuth, cron secrets, `API_CORS_ORIGIN`, `APP_BASE_URL`). The CLI loads this file on `supabase start` / `supabase functions serve`; the root `.env` is not visible to functions. Restart `dev-up.sh` after editing it.
+### Recommended Server Sizing
 
-Social login also needs `enabled = true` for the provider in `supabase/config.toml` and the provider listed in `PUBLIC_AUTH_PROVIDERS`.
+| Deployment                                                | Recommended Spec                                | Notes                                                                                                    |
+| --------------------------------------------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| **App + Self-Hosted Supabase (recommended)**              | **4 vCPU, 8 GB RAM, 80 GB SSD**                 | Comfortably fits Postgres 17, full Supabase stack, cron workers, and up to ~20–30 active users.          |
+| **App + Trimmed Self-Hosted Supabase (solo / tiny team)** | **2 vCPU, 4 GB RAM, 50 GB SSD** (+ 2–4 GB swap) | Disable unused Supabase containers (`analytics`/Logflare, `vector`, `realtime`) to save ~1.5–2.5 GB RAM. |
+| **App only (with managed Supabase)**                      | **1–2 vCPU, 2 GB RAM, 20 GB SSD**               | The SvelteKit runtime itself uses ~150–300 MB RAM.                                                       |
+
+### Understanding the URLs
+
+Self-hosted Supabase setups expose three distinct endpoints — mapping them correctly avoids login redirect loops and broken Storage links:
+
+| Variable                                                                                      | What it points to                                                                                                                                                                                          | Public?                                                    |
+| --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| Supabase Auth **`SITE_URL`** _(+ `ADDITIONAL_REDIRECT_URLS` including `<app>/auth/callback`)_ | **Headquarters app** (e.g. `https://crm.example.com`). Set `ORIGIN`, `API_CORS_ORIGIN`, and `APP_BASE_URL` to this same origin.                                                                            | **Yes**                                                    |
+| Supabase **`API_EXTERNAL_URL`** / **`SUPABASE_PUBLIC_URL`**                                   | **Supabase Kong API gateway** (typically port `8000` behind your reverse proxy, e.g. `https://supabase.example.com`). Set Headquarters' `PUBLIC_SUPABASE_URL` and Edge's `STORAGE_PUBLIC_URL` to this URL. | **Yes** (browser calls `/auth/v1` and signed Storage URLs) |
+| **Supabase Studio**                                                                           | Admin dashboard (internal port `3000`). Headquarters never connects to Studio.                                                                                                                             | **No** — keep behind VPN, Tailscale, LAN, or basic auth    |
+
+### Step 1: Set up Supabase & apply migrations
+
+- **Self-hosted Supabase:** Use the [official Supabase self-hosting Docker Compose](https://supabase.com/docs/guides/self-hosting/docker) with **Postgres 17** (with `pg_cron`, `pg_net`, and Vault enabled). Headquarters does **not** use `realtime`, `analytics` (Logflare), or `vector`, so you may disable those services to reduce memory usage.
+  - Set `SITE_URL=https://crm.example.com` and add `https://crm.example.com/auth/callback` to `ADDITIONAL_REDIRECT_URLS`.
+  - Apply all SQL files in [`supabase/migrations/`](supabase/migrations/) in filename order (or use `supabase db push --db-url "postgresql://..."`).
+- **Managed Supabase:**
+  ```sh
+  supabase login
+  supabase link --project-ref <project-ref>
+  supabase db push
+  ```
+  In the Supabase dashboard, set Auth **Site URL** to `https://crm.example.com`, add `https://crm.example.com/auth/callback` to Redirect URLs, and optionally copy the branded email templates from [`supabase/templates/`](supabase/templates/).
+
+> [!CAUTION]
+> Never run `supabase db reset` against a production database, and do not run `supabase config push` with the committed `supabase/config.toml` (it contains local `127.0.0.1` development defaults).
+
+### Step 2: Deploy Edge Functions & secrets
+
+Headquarters uses five Deno Edge Functions under [`supabase/functions/`](supabase/functions/):
+
+- `api-v1` — Main CRM REST & MCP API router (`verify_jwt = false` in `config.toml`; validates user JWTs and API keys internally)
+- `mailbox-sync` — Polls personal IMAP mailboxes and org Agent Email inboxes
+- `jobs-recurring-invoices` — Generates due recurring invoices
+- `jobs-campaigns` — Sends queued campaign batches
+- `jobs-playbooks` — Evaluates playbook triggers and actions
+
+Set these Edge Function secrets (via `edge-runtime` container env on self-hosted Docker, or `supabase secrets set --env-file ./supabase/functions/.env.production` on Supabase Cloud):
+
+```dotenv
+API_CORS_ORIGIN=https://crm.example.com
+APP_BASE_URL=https://crm.example.com
+STORAGE_PUBLIC_URL=https://supabase.example.com
+ASSISTANT_INTERNAL_SECRET=<openssl rand -hex 32>
+
+# Cron worker shared secrets (each generated with `openssl rand -hex 32`)
+MAILBOX_SYNC_SECRET=<secret>
+RECURRING_INVOICES_CRON_SECRET=<secret>
+CAMPAIGNS_CRON_SECRET=<secret>
+PLAYBOOKS_CRON_SECRET=<secret>
+```
+
+`SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are injected automatically by Supabase — never expose `SUPABASE_SERVICE_ROLE_KEY` to the browser or SvelteKit app env. Never enable `*_STAGING_STUB` or `AI_COMPLETION_STUB` in production.
+
+### Step 3: Schedule background jobs
+
+All four cron workers authenticate with a shared-secret header:
+
+| Function                  | Cadence           | Auth Header                        |
+| ------------------------- | ----------------- | ---------------------------------- |
+| `mailbox-sync`            | Every 1 minute    | `x-mailbox-sync-secret`            |
+| `jobs-campaigns`          | Every 1 minute    | `x-campaigns-cron-secret`          |
+| `jobs-recurring-invoices` | Every 5 minutes   | `x-recurring-invoices-cron-secret` |
+| `jobs-playbooks`          | Every 1–5 minutes | `x-playbooks-cron-secret`          |
+
+You can trigger them either via **Postgres `pg_cron` + `pg_net`** (create a Vault secret named `project_url` holding your Kong URL; `mailbox-sync` and `jobs-recurring-invoices` migrations schedule themselves automatically, and `scripts/configure-campaign-scheduler.mjs` configures `jobs-campaigns`) or via **host `cron` / systemd timers**:
+
+```sh
+# Example host cron call (keep secrets in 0600 files, not inline in crontab)
+curl -fsS -X POST https://supabase.example.com/functions/v1/mailbox-sync \
+  -H "x-mailbox-sync-secret: $MAILBOX_SYNC_SECRET"
+```
+
+### Step 4: Run the Headquarters app
+
+#### Option A: Docker (recommended)
+
+Build the included multi-stage [`Dockerfile`](Dockerfile) (ships with `BODY_SIZE_LIMIT=10M` and a built-in `/api/health` healthcheck):
+
+```sh
+docker build -t headquarters:latest .
+
+docker run -d \
+  --name headquarters \
+  --restart unless-stopped \
+  -p 127.0.0.1:3000:3000 \
+  -e ORIGIN=https://crm.example.com \
+  -e PUBLIC_SUPABASE_URL=https://supabase.example.com \
+  -e PUBLIC_SUPABASE_ANON_KEY=<your-anon-key> \
+  -e ASSISTANT_INTERNAL_SECRET=<same-secret-as-edge> \
+  -e BODY_SIZE_LIMIT=10M \
+  headquarters:latest
+```
+
+> [!TIP]
+> If Headquarters and Supabase Kong share a Docker network, you can also pass `-e API_V1_UPSTREAM=http://kong:8000/functions/v1/api-v1` so server-side `/api/v1/*` proxying stays on the private Docker network while `PUBLIC_SUPABASE_URL` remains the browser-reachable HTTPS URL.
+
+#### Option B: Bare Node.js (22+)
+
+```sh
+corepack enable
+pnpm install --frozen-lockfile
+pnpm build
+
+ORIGIN=https://crm.example.com \
+PORT=3000 \
+BODY_SIZE_LIMIT=10M \
+PUBLIC_SUPABASE_URL=https://supabase.example.com \
+PUBLIC_SUPABASE_ANON_KEY=<your-anon-key> \
+ASSISTANT_INTERNAL_SECRET=<same-secret-as-edge> \
+pnpm start
+```
+
+Put Caddy, Nginx, or Traefik in front for HTTPS termination. If you rely on forwarded headers instead of `ORIGIN`, set `PROTOCOL_HEADER=x-forwarded-proto` and `HOST_HEADER=x-forwarded-host` (see the [adapter-node docs](https://svelte.dev/docs/kit/adapter-node)). `node build/index.js` does not load `.env` automatically — pass variables via your process manager/Docker or run `node --env-file=.env build/index.js`.
+
+### Step 5: Configure features in the app
+
+Once running, sign up and create your organisation, then configure optional integrations inside the UI:
+
+- **AI Assistant provider** — **Organisation → Integrations → AI** (Owner only). You can also set fallback `ASSISTANT_AI_PROVIDER` / `ASSISTANT_AI_API_KEY` / `ASSISTANT_AI_MODEL` env vars for single-tenant installs.
+- **Agent Email** — **Organisation → Integrations → Agent Email** (Owner / Admin) to give the assistant an SMTP/IMAP inbox.
+- **Invoice / Quote Email & Accountant Copies** — **Organisation → Integrations → Email** (Owner only) to set up transactional SMTP and automatic separate copies of sent invoices to your accountant.
+- **Personal Mail & Calendar** — **My settings → Mail / Calendar** (set OAuth credentials in Edge secrets if using Gmail / Microsoft 365 / Google Calendar; see [`.env.example`](.env.example)).
+
+---
 
 ## Testing
 
 ```sh
-pnpm check                      # svelte-check (type checking)
-pnpm lint                       # prettier --check + eslint
-pnpm exec playwright install chromium   # once; Vitest browser projects use it
-pnpm test:unit                  # Vitest (watch); add --run for a single pass
-pnpm exec vitest run --project server   # or: client, storybook
-pnpm test:e2e                   # Playwright (see below)
-pnpm test                       # unit (single run) + e2e
+pnpm check                              # svelte-check (type checking)
+pnpm lint                               # prettier --check + eslint
+pnpm exec vitest run --project server   # server & unit tests
+pnpm exec vitest run                    # all Vitest projects (needs Playwright Chromium)
+pnpm test:e2e                           # Playwright E2E suite
 ```
 
-Database and Edge Function tests (local stack must be running):
+Database and Edge Function checks (with local stack running):
 
 ```sh
-supabase db reset --local       # fresh schema + seed
-supabase test db                # pgTAP suite in supabase/tests
+supabase db reset --local               # fresh schema + seed
+supabase test db                        # pgTAP suite in supabase/tests/
 supabase db lint --local --schema public,private --level warning
-./scripts/quote_document_lock_interleave.sh supabase_db_headquarters
-./scripts/contact_primary_takeover_concurrency.sh supabase_db_headquarters
 
 cd supabase/functions/api-v1
 deno fmt --check . ../_shared && deno lint . ../_shared
-deno check index.ts http.test.ts
-deno test --no-check
+deno check index.ts http.test.ts && deno test --no-check
 ```
 
-The two concurrency scripts take the local Postgres container name (`supabase_db_<project_id>`, where `project_id` comes from `supabase/config.toml`); they create and clean up their own throwaway users and organisations.
+**Storybook:** `pnpm storybook` serves on [http://localhost:6006](http://localhost:6006).
 
-**End-to-end tests.** `pnpm test:e2e` builds the app and serves it with `vite preview` on port 4173. Without extra configuration only the self-contained smoke specs run; the CRM journey specs skip. To run the journeys, point Playwright at a running deployment whose Supabase Auth has email confirmations **disabled** (each run signs up fresh users):
+---
 
-```sh
-E2E_BASE_URL=https://staging.example.com \
-E2E_SUPABASE_URL=https://<project>.supabase.co \
-E2E_SUPABASE_ANON_KEY=<anon key> \
-pnpm exec playwright test
-```
+## Contributing & Security
 
-**Storybook.** `pnpm storybook` serves on [http://localhost:6006](http://localhost:6006); `pnpm build-storybook` writes `storybook-static/`.
-
-## Deployment (self-hosting)
-
-The app is a Node server (adapter-node) in front of a Supabase project. Hosted Supabase and self-hosted Supabase both work; the steps below use the Supabase CLI against a hosted project.
-
-### 1. Database
-
-```sh
-supabase login
-supabase link --project-ref <project-ref>
-supabase db push                # apply supabase/migrations to the linked project
-```
-
-Never run `supabase db reset` against a hosted project, and never edit a hosted schema by hand without a matching migration. Migrations enable `pg_cron`, `pg_net`, and Vault use where needed.
-
-In the Supabase dashboard, set Auth **Site URL** to your app origin and add `<app origin>/auth/callback` to the redirect URLs. Copy the email templates from `supabase/templates/` into Auth → Email Templates if you want the branded versions. Avoid `supabase config push` with the committed `config.toml`: it carries local-only values such as the `127.0.0.1` site URL.
-
-### 2. Edge Functions and secrets
-
-```sh
-supabase functions deploy       # deploys every function; verify_jwt settings come from config.toml
-supabase secrets set --env-file ./supabase/functions/.env.production
-```
-
-`SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided to functions automatically. Set at least `API_CORS_ORIGIN` and `APP_BASE_URL` to your app origin, plus any OAuth and cron secrets you use (see section 3 of `.env.example`). Never enable the `*_STAGING_STUB` / `AI_COMPLETION_STUB` flags in production.
-
-### 3. Scheduled jobs
-
-The cron workers have `verify_jwt = false` and authenticate with a shared-secret header instead:
-
-- **`mailbox-sync`** — a migration schedules it every minute with `pg_cron` + `pg_net`. It needs a Vault secret named `project_url` holding your project URL, e.g. `select vault.create_secret('https://<project-ref>.supabase.co', 'project_url');`. The header secret (`mailbox_sync_secret`) is generated in Vault by the migration.
-- **`jobs-campaigns`** — run `SUPABASE_PROJECT_REF=<ref> SUPABASE_ACCESS_TOKEN=<token> node scripts/configure-campaign-scheduler.mjs` once. It stores a generated secret in Vault and as the `CAMPAIGNS_CRON_SECRET` function secret, and schedules a per-minute `pg_cron` job. Re-running reuses the existing secret.
-- **`jobs-recurring-invoices`** — a migration schedules it every 5 minutes with `pg_cron` + `pg_net`. It needs a Vault secret named `project_url` holding your project URL (same as mailbox-sync). The header secret (`recurring_invoices_cron_secret`) is generated in Vault by the migration; the Edge Function accepts that vault secret via `verify_recurring_invoices_cron_secret`, or `RECURRING_INVOICES_CRON_SECRET` / service-role bearer for self-hosted wrappers.
-- **`jobs-playbooks`** — schedule yourself (every 1–5 minutes), e.g. with `pg_cron` + `pg_net` or any external scheduler:
-
-  ```sh
-  curl -fsS -X POST https://<project-ref>.supabase.co/functions/v1/jobs-playbooks \
-    -H "x-playbooks-cron-secret: $PLAYBOOKS_CRON_SECRET"
-  ```
-
-### 4. App server
-
-```sh
-pnpm install --frozen-lockfile
-pnpm build
-PUBLIC_SUPABASE_URL=https://<project-ref>.supabase.co \
-PUBLIC_SUPABASE_ANON_KEY=<anon key> \
-ORIGIN=https://crm.example.com \
-PORT=3000 \
-pnpm start                      # node build/index.js
-```
-
-Public settings are read at runtime (`$env/dynamic/*`), so the same build can be promoted between environments. `ORIGIN` is required for SvelteKit's form-action CSRF check; behind a reverse proxy you can use `PROTOCOL_HEADER` / `HOST_HEADER` instead (see the [adapter-node docs](https://svelte.dev/docs/kit/adapter-node)). `node build/index.js` does not load `.env` itself; use your process manager's environment or `node --env-file=.env build/index.js`.
-
-## Contributing and security
-
-See [CONTRIBUTING.md](CONTRIBUTING.md). Please report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+- Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
+- To report a security vulnerability privately, see [SECURITY.md](SECURITY.md).
+- Backend API & Edge Function conventions: [`supabase/README.md`](supabase/README.md).
 
 ## License
 
-Headquarters is **source-available** under the [Elastic License 2.0](LICENSE) (SPDX: `Elastic-2.0`). It is not an OSI-approved open source license.
-
-**Allowed:** using, copying, modifying, and self-hosting the software, including for a business's own internal operations, as long as you keep the license and copyright notices.
-
-**Not allowed:** providing the software to third parties as a hosted or managed service that gives them access to a substantial set of its features, circumventing license-key functionality, or removing licensing notices.
-
-For hosted offerings or partner/reseller arrangements, contact the copyright holder.
-
-## More docs
-
-- Backend, API contract, and campaign scheduling: [`supabase/README.md`](supabase/README.md)
+Headquarters is open-source software licensed under the [MIT License](LICENSE).

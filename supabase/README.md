@@ -132,12 +132,12 @@ send or trust an `org_id` in a JSON body.
 ## Campaign sending
 
 Deploy `api-v1` and `jobs-campaigns` after applying the campaign migrations. Deploying the
-worker alone does not schedule it. With Supabase Cron, pg_net and Vault enabled, run
-`node scripts/configure-campaign-scheduler.mjs` from the repository root with
-`SUPABASE_PROJECT_REF` and `SUPABASE_ACCESS_TOKEN` in the environment. It configures a
-minute-by-minute job and stores the worker secret in Vault; rerunning reuses that secret.
-Self-hosted deployments may instead call `jobs-campaigns` from their own scheduler with
-`x-campaigns-cron-secret` matching `CAMPAIGNS_CRON_SECRET`.
+worker alone does not schedule it. On Supabase Cloud with Cron, `pg_net`, and Vault enabled,
+run `node scripts/configure-campaign-scheduler.mjs` from the repository root with
+`SUPABASE_PROJECT_REF` and `SUPABASE_ACCESS_TOKEN` in the environment to configure a
+minute-by-minute job and store the worker secret in Vault. Self-hosted deployments can either
+schedule `pg_cron` + `pg_net` directly or call `jobs-campaigns` from host `cron` / systemd
+with `x-campaigns-cron-secret` matching `CAMPAIGNS_CRON_SECRET`.
 
 `GET /api/v1/campaigns/{id}/activity` returns the latest 100 campaign events. The page
 refreshes active campaigns automatically. `POST /api/v1/campaigns/{id}/resend` requires
