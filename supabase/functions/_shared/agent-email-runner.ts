@@ -21,9 +21,9 @@ import type { Database, Json } from './database.ts'
 import {
   type ImapSecurity,
   ImapSyncError,
-  imapInboxSync,
   type InboundImapMessage,
   isSyntheticImapHost,
+  runImapInboxSync,
 } from './imap-inbound.ts'
 import {
   formatAgentFromHeader,
@@ -257,25 +257,30 @@ async function resolveOrgAiKeyForService(
   orgId: string,
 ): Promise<ProviderConfig | null> {
   const { data: integrations, error } = await service
-    .from('org_ai_integrations')
-    .select('provider,selected_model,status,updated_at')
+    .from('integrations')
+    .select('type,config,status,updated_at')
     .eq('org_id', orgId)
-    .eq('status', 'connected')
+    .eq('status', 'active')
+    .is('deleted_at', null)
+    .in('type', ['ai_openai', 'ai_anthropic', 'ai_google', 'ai_openrouter'])
     .order('updated_at', { ascending: false })
     .limit(4)
 
   if (error || !integrations || integrations.length === 0) return null
 
   const active = integrations[0]
-  const provider = active.provider as AiProviderName
+  const rawProvider = typeof active.type === 'string' && active.type.startsWith('ai_')
+    ? active.type.slice(3)
+    : ''
   if (
-    provider !== 'openai' &&
-    provider !== 'anthropic' &&
-    provider !== 'google' &&
-    provider !== 'openrouter'
+    rawProvider !== 'openai' &&
+    rawProvider !== 'anthropic' &&
+    rawProvider !== 'google' &&
+    rawProvider !== 'openrouter'
   ) {
     return null
   }
+  const provider: AiProviderName = rawProvider
 
   const { data: creds, error: credError } = await service.rpc('read_ai_integration_credentials', {
     p_org_id: orgId,
@@ -285,10 +290,12 @@ async function resolveOrgAiKeyForService(
   const apiKey = (creds as Record<string, unknown>).api_key
   if (typeof apiKey !== 'string' || !apiKey.trim()) return null
 
-  const model =
-    typeof active.selected_model === 'string' && active.selected_model.trim()
-      ? active.selected_model.trim()
-      : DEFAULT_MODELS[provider]
+  const configObj =
+    active.config && typeof active.config === 'object' && !Array.isArray(active.config)
+      ? (active.config as Record<string, unknown>)
+      : null
+  const configuredModel = typeof configObj?.model === 'string' ? configObj.model.trim() : ''
+  const model = configuredModel || DEFAULT_MODELS[provider]
 
   return { provider, model, apiKey: apiKey.trim() }
 }
@@ -768,14 +775,16 @@ async function processSingleInboundMessage(
     .select('id')
     .single()
 
-  if (insertError) {
-    if (insertError.code === '23505') return 'duplicate'
-    throw new Error(`Failed to create agent email run: ${insertError.code ?? insertError.message}`)
+  if (insertError || !runRow) {
+    if (insertError?.code === '23505') return 'duplicate'
+    throw new Error(
+      `Failed to create agent email run: ${insertError?.code ?? insertError?.message ?? 'no row'}`,
+    )
   }
 
   const runId = runRow.id
 
-  const finishRun = async (patch: Record<string, unknown>) => {
+  const finishRun = async (patch: Database['public']['Tables']['org_agent_email_runs']['Update']) => {
     await service
       .from('org_agent_email_runs')
       .update({ ...patch, completed_at: new Date().toISOString() })
@@ -1004,7 +1013,7 @@ export async function runAgentEmailSyncCycle(
       }
 
       const imapSecurity: ImapSecurity = creds.imap_security
-      const syncResult = await imapInboxSync({
+      const syncResult = await runImapInboxSync({
         host: creds.imap_host,
         port: creds.imap_port,
         security: imapSecurity,

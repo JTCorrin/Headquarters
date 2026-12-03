@@ -376,7 +376,7 @@ export async function handleAssistantThreads(
     }
 
     if (req.method === 'POST') {
-      const body = await jsonBody(req).catch(() => ({}))
+      const body = (await jsonBody(req).catch(() => ({}))) as Record<string, unknown>
       const title = normalizeTitle(body.title)
       const { data, error } = await db
         .from('assistant_threads')
@@ -435,9 +435,10 @@ export async function handleAssistantThreads(
 
     const rows = rawMessages.slice(0, 200).map((item, index) => {
       const rec = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>
-      const role = rec.role === 'user' || rec.role === 'assistant' || rec.role === 'system'
-        ? rec.role
-        : 'assistant'
+      const role: 'user' | 'assistant' | 'system' =
+        rec.role === 'user' || rec.role === 'assistant' || rec.role === 'system'
+          ? rec.role
+          : 'assistant'
       const messageKey = typeof rec.id === 'string' && rec.id.trim()
         ? rec.id.trim().slice(0, 128)
         : `msg-${index}`
@@ -467,7 +468,7 @@ export async function handleAssistantThreads(
       }
     }
 
-    const patch: Record<string, unknown> = {
+    const patch: Database['public']['Tables']['assistant_threads']['Update'] = {
       last_message_at: new Date().toISOString(),
       updated_by: userId,
     }

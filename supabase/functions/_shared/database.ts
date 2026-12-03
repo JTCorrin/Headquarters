@@ -1286,6 +1286,60 @@ export type EmailSendQuotaUsageRow = {
   sent_count: number
 }
 
+export type OrgAgentEmailAccountRow = {
+  id: string
+  org_id: string
+  created_at: string
+  updated_at: string
+  created_by: string | null
+  updated_by: string | null
+  email_address: string
+  display_name: string | null
+  reply_to: string | null
+  smtp_host: string
+  smtp_port: number
+  smtp_security: 'tls' | 'starttls' | 'none'
+  smtp_username: string
+  inbound_enabled: boolean
+  imap_host: string | null
+  imap_port: number | null
+  imap_security: 'tls' | 'starttls' | 'none'
+  imap_username: string | null
+  sync_interval_minutes: number
+  inbound_instructions: string | null
+  status: 'active' | 'error' | 'disabled'
+  last_tested_at: string | null
+  last_synced_at: string | null
+  last_error_code: string | null
+  last_error_message: string | null
+  sync_uidvalidity: number | null
+  sync_high_uid: number | null
+  sync_catchup_complete: boolean
+}
+
+export type OrgAgentEmailRunRow = {
+  id: string
+  org_id: string
+  account_id: string
+  created_at: string
+  completed_at: string | null
+  direction: 'inbound' | 'outbound'
+  provider_message_id: string | null
+  in_reply_to_message_id: string | null
+  outbound_message_id: string | null
+  sender_email: string | null
+  recipient_emails: string[]
+  matched_membership_id: string | null
+  matched_role: string | null
+  assistant_thread_id: string | null
+  subject: string | null
+  status: 'processing' | 'replied' | 'sent' | 'ignored' | 'failed'
+  ignore_reason: string | null
+  error_message: string | null
+  tool_calls_used: string[]
+  blocked_tools: string[]
+}
+
 export type DocumentLinkRow = {
   id: string
   org_id: string
@@ -2135,6 +2189,18 @@ export type Database = {
         Row: EmailSendQuotaUsageRow
         Insert: Partial<EmailSendQuotaUsageRow>
         Update: Partial<EmailSendQuotaUsageRow>
+        Relationships: []
+      }
+      org_agent_email_accounts: {
+        Row: OrgAgentEmailAccountRow
+        Insert: Partial<OrgAgentEmailAccountRow>
+        Update: Partial<OrgAgentEmailAccountRow>
+        Relationships: []
+      }
+      org_agent_email_runs: {
+        Row: OrgAgentEmailRunRow
+        Insert: Partial<OrgAgentEmailRunRow>
+        Update: Partial<OrgAgentEmailRunRow>
         Relationships: []
       }
     }
@@ -3689,6 +3755,81 @@ export type Database = {
       touch_api_key_last_used: {
         Args: { p_key_id: string }
         Returns: undefined
+      }
+      get_org_agent_email_account: {
+        Args: { p_org_id: string }
+        Returns: Json
+      }
+      upsert_org_agent_email_account: {
+        Args: {
+          p_org_id: string
+          p_email_address: string
+          p_display_name: string | null
+          p_reply_to: string | null
+          p_smtp_host: string
+          p_smtp_port: number
+          p_smtp_security: string
+          p_smtp_username: string
+          p_smtp_password: string | null
+          p_inbound_enabled: boolean
+          p_imap_host: string | null
+          p_imap_port: number | null
+          p_imap_security: string
+          p_imap_username: string | null
+          p_imap_password: string | null
+          p_sync_interval_minutes: number
+          p_inbound_instructions: string | null
+        }
+        Returns: Json
+      }
+      delete_org_agent_email_account: {
+        Args: { p_org_id: string }
+        Returns: Json
+      }
+      record_org_agent_email_test: {
+        Args: {
+          p_org_id: string
+          p_ok: boolean
+          p_error_code: string | null
+          p_error_message: string | null
+        }
+        Returns: Json
+      }
+      list_org_agent_email_runs: {
+        Args: { p_org_id: string; p_limit?: number }
+        Returns: Json
+      }
+      read_org_agent_email_credentials: {
+        Args: { p_org_id: string }
+        Returns: Json
+      }
+      claim_agent_email_sync_lease: {
+        Args: { p_account_id: string; p_holder: string; p_lease_seconds?: number }
+        Returns: Json
+      }
+      release_agent_email_sync_lease: {
+        Args: {
+          p_account_id: string
+          p_holder: string
+          p_uidvalidity: number | null
+          p_high_uid: number | null
+          p_catchup_complete: boolean
+          p_error_code: string | null
+          p_error_message: string | null
+        }
+        Returns: Json
+      }
+      list_agent_email_accounts_due_for_sync: {
+        Args: { p_limit?: number }
+        Returns: Json
+      }
+      resolve_org_member_by_email: {
+        Args: { p_org_id: string; p_email: string }
+        Returns: Json
+      }
+      list_org_member_directory: {
+        Args: { p_org_id: string }
+        Returns: Json
       }
     }
     Enums: Record<string, never>

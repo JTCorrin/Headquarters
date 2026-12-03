@@ -642,6 +642,14 @@ function syntheticRequest(
   })
 }
 
+function toolSuccess(payload: unknown): Record<string, unknown> {
+  return {
+    content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }],
+    structuredContent: payload,
+    isError: false,
+  }
+}
+
 async function toolResultFromHttp(response: Response): Promise<Record<string, unknown>> {
   const text = await response.text()
   let payload: unknown = null
