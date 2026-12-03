@@ -2779,6 +2779,7 @@ export interface ApiAssistantMessageRecord {
 	id: string;
 	role: 'user' | 'assistant' | 'system';
 	parts: unknown[];
+	position?: number;
 	created_at?: string;
 }
 

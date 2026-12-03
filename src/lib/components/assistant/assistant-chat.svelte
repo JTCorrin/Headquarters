@@ -15,6 +15,8 @@
 	import type { ApiAssistantThread } from '$lib/api/v1/types.js';
 	import { getAuthSession } from '$lib/auth/index.js';
 	import {
+		chunkMessagesForPersistence,
+		compactMessagesForPersistence,
 		compactMessagesForRequest,
 		isMcpToolError,
 		isMutatingTool
@@ -145,48 +147,111 @@
 		return { message: raw };
 	}
 
-	async function persistCurrentMessages(messages: UIMessage[]) {
-		if (messages.length === 0) return;
+	let persistEpoch = 0;
+	let persistInFlight: Promise<void> | null = null;
+	let pendingPersistMessages: UIMessage[] | null = null;
+	let savedFingerprints: Record<string, string> = {};
+	let lastSaveErrorToastAt = 0;
+
+	function messageFingerprint(position: number, parts: unknown[]): string {
 		try {
-			let threadId = activeThreadId;
-			const firstUser = messages.find((m) => m.role === 'user');
-			const firstText =
-				firstUser?.parts
-					?.filter((p): p is { type: 'text'; text: string } => p.type === 'text')
-					.map((p) => p.text)
-					.join(' ')
-					.trim() ?? '';
-			const autoTitle = firstText ? firstText.slice(0, 80) : 'New conversation';
+			return `${position}:${JSON.stringify(parts)}`;
+		} catch {
+			return `${position}:${Date.now()}`;
+		}
+	}
 
-			if (!threadId) {
-				const created = await api.assistantThreads.create(autoTitle);
-				threadId = created.id;
-				activeThreadId = created.id;
-				rememberActiveThread(created.id);
-				threads = [created, ...threads.filter((t) => t.id !== created.id)];
-			} else {
-				const nowIso = new Date().toISOString();
-				const existing = threads.find((t) => t.id === threadId);
-				if (existing) {
-					threads = [
-						{ ...existing, last_message_at: nowIso },
-						...threads.filter((t) => t.id !== threadId)
-					];
-				}
+	async function persistSnapshot(messages: UIMessage[], epoch: number) {
+		if (messages.length === 0 || epoch !== persistEpoch) return;
+		const prepared = compactMessagesForPersistence(messages);
+		if (prepared.length === 0) return;
+
+		let threadId = activeThreadId;
+		const firstUser = messages.find((m) => m.role === 'user');
+		const firstText =
+			firstUser?.parts
+				?.filter((p): p is { type: 'text'; text: string } => p.type === 'text')
+				.map((p) => p.text)
+				.join(' ')
+				.trim() ?? '';
+		const autoTitle = firstText ? firstText.slice(0, 80) : 'New conversation';
+
+		let isNewThread = false;
+		if (!threadId) {
+			const created = await api.assistantThreads.create(autoTitle);
+			if (epoch !== persistEpoch) return;
+			threadId = created.id;
+			activeThreadId = created.id;
+			rememberActiveThread(created.id);
+			threads = [created, ...threads.filter((t) => t.id !== created.id)];
+			isNewThread = true;
+		} else {
+			const nowIso = new Date().toISOString();
+			const existing = threads.find((t) => t.id === threadId);
+			if (existing) {
+				threads = [
+					{ ...existing, last_message_at: nowIso },
+					...threads.filter((t) => t.id !== threadId)
+				];
 			}
+		}
 
+		const dirty = prepared.filter((msg) => {
+			const key = `${threadId}:${msg.id}`;
+			return savedFingerprints[key] !== messageFingerprint(msg.position, msg.parts);
+		});
+		if (dirty.length === 0) return;
+
+		const existingThread = threads.find((t) => t.id === threadId);
+		const titleToSave =
+			isNewThread || !existingThread?.title || existingThread.title === 'New conversation'
+				? autoTitle
+				: undefined;
+
+		const batches = chunkMessagesForPersistence(dirty);
+		for (let i = 0; i < batches.length; i++) {
+			if (epoch !== persistEpoch) return;
+			const batch = batches[i]!;
 			await api.assistantThreads.saveMessages(
 				threadId,
-				messages.map((m) => ({
-					id: m.id,
-					role: m.role,
-					parts: m.parts as unknown[]
-				})),
-				autoTitle
+				batch,
+				i === batches.length - 1 ? titleToSave : undefined
 			);
-		} catch {
-			// Thread persistence is best-effort so chat never blocks if offline/unmigrated.
+			for (const msg of batch) {
+				savedFingerprints[`${threadId}:${msg.id}`] = messageFingerprint(msg.position, msg.parts);
+			}
 		}
+	}
+
+	function queuePersistMessages(messages: UIMessage[]) {
+		if (messages.length === 0) return;
+		pendingPersistMessages = $state.snapshot(messages) as UIMessage[];
+		if (persistInFlight) return;
+
+		const runLoop = async () => {
+			while (pendingPersistMessages) {
+				const snapshot = pendingPersistMessages;
+				pendingPersistMessages = null;
+				const epoch = persistEpoch;
+				try {
+					await persistSnapshot(snapshot, epoch);
+				} catch (error) {
+					console.error('Failed to persist assistant conversation', error);
+					const now = Date.now();
+					if (now - lastSaveErrorToastAt > 15_000) {
+						lastSaveErrorToastAt = now;
+						toast.error('Could not save conversation history.');
+					}
+				}
+			}
+		};
+
+		persistInFlight = runLoop().finally(() => {
+			persistInFlight = null;
+			if (pendingPersistMessages) {
+				queuePersistMessages(pendingPersistMessages);
+			}
+		});
 	}
 
 	const transport = new DefaultChatTransport({
@@ -222,9 +287,11 @@
 		transport,
 		sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses,
 		onFinish: ({ message, isError, isAbort }) => {
-			if (isError || isAbort) return;
-			providerNotConfigured = false;
-			chatErrorMessage = null;
+			if (isAbort) return;
+			if (!isError) {
+				providerNotConfigured = false;
+				chatErrorMessage = null;
+			}
 			const mutated = (message.parts ?? []).some((part) => {
 				if (!isToolUIPart(part)) return false;
 				const name = getToolOrDynamicToolName(part);
@@ -237,7 +304,7 @@
 			if (mutated) {
 				onDataMutated?.();
 			}
-			void persistCurrentMessages(chat.messages);
+			queuePersistMessages(chat.messages);
 		},
 		onError: (error) => {
 			const info = extractErrorInfo(error);
@@ -298,16 +365,23 @@
 	async function openThread(threadId: string) {
 		threadsOpen = false;
 		if (isBusy) await chat.stop();
+		persistEpoch++;
+		pendingPersistMessages = null;
 		openingThread = true;
 		try {
 			const detail = await api.assistantThreads.get(threadId);
 			activeThreadId = detail.id;
 			rememberActiveThread(detail.id);
-			chat.messages = detail.messages.map((m) => ({
+			const loadedMessages: UIMessage[] = detail.messages.map((m) => ({
 				id: m.id,
 				role: m.role,
 				parts: m.parts as UIMessage['parts']
 			}));
+			savedFingerprints = {};
+			for (const msg of compactMessagesForPersistence(loadedMessages)) {
+				savedFingerprints[`${detail.id}:${msg.id}`] = messageFingerprint(msg.position, msg.parts);
+			}
+			chat.messages = loadedMessages;
 			chatErrorMessage = null;
 			providerNotConfigured = false;
 			void scrollToBottom();
@@ -333,6 +407,9 @@
 
 	export function startNewChat() {
 		if (isBusy) void chat.stop();
+		persistEpoch++;
+		pendingPersistMessages = null;
+		savedFingerprints = {};
 		activeThreadId = null;
 		rememberActiveThread(null);
 		chat.messages = [];
@@ -378,6 +455,7 @@
 		navigate: async (params) => {
 			const href = typeof params?.href === 'string' ? params.href : '';
 			if (isSafeAppHref(href)) {
+				queuePersistMessages(chat.messages);
 				// eslint-disable-next-line svelte/no-navigation-without-resolve
 				await goto(href);
 			}
@@ -408,6 +486,7 @@
 
 	function handleNavigate(href: string) {
 		if (isSafeAppHref(href)) {
+			queuePersistMessages(chat.messages);
 			// eslint-disable-next-line svelte/no-navigation-without-resolve
 			void goto(href);
 		}

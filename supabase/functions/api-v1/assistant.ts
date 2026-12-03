@@ -7,7 +7,14 @@ import {
   resolveActiveAiProvider,
   shouldStubAiCompletion,
 } from './ai-provider.ts'
-import { ApiError, jsonBody, jsonResponse, parseLimit, parseUuid } from './http.ts'
+import {
+  ApiError,
+  ASSISTANT_MESSAGES_JSON_BODY_MAX_BYTES,
+  jsonBody,
+  jsonResponse,
+  parseLimit,
+  parseUuid,
+} from './http.ts'
 
 type DatabaseClient = SupabaseClient<Database>
 type MembershipRole = Database['public']['Tables']['memberships']['Row']['role']
@@ -409,7 +416,7 @@ export async function handleAssistantThreads(
       throw new ApiError(405, 'METHOD_NOT_ALLOWED', 'Method not allowed for thread messages')
     }
     const threadId = parseUuid(messagesMatch[1], 'thread_id')
-    const body = await jsonBody(req)
+    const body = await jsonBody(req, { maxBytes: ASSISTANT_MESSAGES_JSON_BODY_MAX_BYTES })
     const rawMessages = body.messages
     if (!Array.isArray(rawMessages)) {
       throw new ApiError(422, 'VALIDATION_ERROR', 'messages must be an array', {
@@ -443,6 +450,13 @@ export async function handleAssistantThreads(
         ? rec.id.trim().slice(0, 128)
         : `msg-${index}`
       const parts = Array.isArray(rec.parts) ? (rec.parts as Json) : ([] as Json)
+      const position =
+        typeof rec.position === 'number' &&
+          Number.isInteger(rec.position) &&
+          rec.position >= 0 &&
+          rec.position < 10_000
+          ? rec.position
+          : index
       return {
         org_id: orgId,
         thread_id: threadId,
@@ -450,7 +464,7 @@ export async function handleAssistantThreads(
         message_key: messageKey,
         role,
         parts,
-        position: index,
+        position,
         updated_at: new Date().toISOString(),
       }
     })

@@ -435,3 +435,99 @@ export function compactMessagesForRequest(
 		};
 	});
 }
+
+const DEFAULT_PERSIST_TOOL_CHARS = 6_000;
+const DEFAULT_PERSIST_BATCH_BYTES = 200_000;
+
+export interface PersistableAssistantMessage {
+	id: string;
+	role: 'user' | 'assistant' | 'system';
+	parts: unknown[];
+	position: number;
+}
+
+/**
+ * Prepares UIMessages for saving to `assistant_messages`:
+ * - Keeps UI `data-spec` parts so charts/tables re-render when the thread is reopened.
+ * - Compacts successful resolved tool outputs (drops duplicate `structuredContent`,
+ *   minifies JSON, caps huge blobs) so long multi-tool threads stay compact.
+ * - Preserves each message's true conversation `position` for incremental/chunked upserts.
+ */
+export function compactMessagesForPersistence(
+	messages: UIMessage[],
+	options?: { maxToolChars?: number }
+): PersistableAssistantMessage[] {
+	const maxToolChars = options?.maxToolChars ?? DEFAULT_PERSIST_TOOL_CHARS;
+
+	return messages.map((message, index) => {
+		const role: 'user' | 'assistant' | 'system' =
+			message.role === 'user' || message.role === 'assistant' || message.role === 'system'
+				? message.role
+				: 'assistant';
+
+		if (role !== 'assistant' || !Array.isArray(message.parts) || message.parts.length === 0) {
+			return {
+				id: message.id,
+				role,
+				parts: Array.isArray(message.parts) ? (message.parts as unknown[]) : [],
+				position: index
+			};
+		}
+
+		const nextParts: unknown[] = [];
+		for (const part of message.parts) {
+			if (isToolUIPart(part)) {
+				const rec = part as unknown as Record<string, unknown>;
+				if (rec.state === 'output-available' && 'output' in rec) {
+					nextParts.push({
+						...rec,
+						output: compactMcpToolOutput(rec.output, maxToolChars)
+					});
+					continue;
+				}
+			}
+			nextParts.push(part);
+		}
+
+		return {
+			id: message.id,
+			role,
+			parts: nextParts,
+			position: index
+		};
+	});
+}
+
+/**
+ * Splits persistable messages into UTF-8 byte-bounded batches so `PUT /messages`
+ * stays comfortably under both `@sveltejs/adapter-node`'s 512 KiB default proxy
+ * limit and the Edge Function JSON body limit.
+ */
+export function chunkMessagesForPersistence(
+	messages: PersistableAssistantMessage[],
+	maxBatchBytes = DEFAULT_PERSIST_BATCH_BYTES
+): PersistableAssistantMessage[][] {
+	if (messages.length === 0) return [];
+	const encoder = new TextEncoder();
+	const budget = Math.max(8_192, maxBatchBytes);
+	const batches: PersistableAssistantMessage[][] = [];
+	let current: PersistableAssistantMessage[] = [];
+	let currentBytes = 64; // JSON envelope overhead
+
+	for (const msg of messages) {
+		const msgBytes = encoder.encode(JSON.stringify(msg)).byteLength + 2;
+		if (current.length > 0 && currentBytes + msgBytes > budget) {
+			batches.push(current);
+			current = [msg];
+			currentBytes = 64 + msgBytes;
+		} else {
+			current.push(msg);
+			currentBytes += msgBytes;
+		}
+	}
+
+	if (current.length > 0) {
+		batches.push(current);
+	}
+	return batches;
+}

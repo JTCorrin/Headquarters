@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { assistantCatalog, buildAssistantCatalogPrompt } from './catalog.js';
 import {
 	approvalReasonForTool,
+	chunkMessagesForPersistence,
 	compactMcpToolOutput,
+	compactMessagesForPersistence,
 	compactMessagesForRequest,
 	extractMcpToolErrorMessage,
 	isMcpToolError,
@@ -223,5 +225,67 @@ describe('assistant catalog & policy', () => {
 		).toBe(true);
 		expect(requiresAgentEmailApproval({ to: [] }, team)).toBe(true);
 		expect(requiresAgentEmailApproval({ to: ['alice@acme.test'] }, [])).toBe(true);
+	});
+
+	it('compacts tool outputs for persistence while preserving data-spec UI cards and positions', () => {
+		const bigList = Array.from({ length: 60 }, (_, i) => ({
+			id: `inv-${i}`,
+			number: `INV-${1000 + i}`,
+			notes: 'x'.repeat(200)
+		}));
+		const messages: UIMessage[] = [
+			{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Allocate payments' }] },
+			{
+				id: 'a1',
+				role: 'assistant',
+				parts: [
+					{
+						type: 'tool-list_invoices',
+						toolCallId: 'tc-1',
+						state: 'output-available',
+						input: {},
+						output: {
+							content: [{ type: 'text', text: JSON.stringify(bigList, null, 2) }],
+							structuredContent: { data: bigList },
+							isError: false
+						}
+					} as unknown as UIMessage['parts'][number],
+					{
+						type: 'data-spec',
+						data: { type: 'patch', patch: { op: 'add', path: '/root', value: 'card-1' } }
+					} as unknown as UIMessage['parts'][number],
+					{ type: 'text', text: 'Allocated all 3 payments.' }
+				]
+			}
+		];
+
+		const prepared = compactMessagesForPersistence(messages, { maxToolChars: 500 });
+		expect(prepared).toHaveLength(2);
+		expect(prepared[0].position).toBe(0);
+		expect(prepared[1].position).toBe(1);
+		const parts = prepared[1].parts as Array<Record<string, unknown>>;
+		// Preserves data-spec so charts/cards still render when reopening the thread
+		expect(parts.some((p) => p.type === 'data-spec')).toBe(true);
+		const toolOut = parts[0].output as {
+			content: Array<{ text: string }>;
+			structuredContent?: unknown;
+		};
+		expect(toolOut.structuredContent).toBeUndefined();
+		expect(toolOut.content[0].text).toContain('[truncated');
+	});
+
+	it('chunks persistable messages into byte-bounded batches preserving positions', () => {
+		const records = Array.from({ length: 6 }, (_, i) => ({
+			id: `m-${i}`,
+			role: (i % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
+			parts: [{ type: 'text', text: 'a'.repeat(4000) }],
+			position: i + 10
+		}));
+
+		const batches = chunkMessagesForPersistence(records, 10_000);
+		expect(batches.length).toBeGreaterThan(1);
+		const flattened = batches.flat();
+		expect(flattened).toHaveLength(6);
+		expect(flattened.map((m) => m.position)).toEqual([10, 11, 12, 13, 14, 15]);
 	});
 });

@@ -117,6 +117,8 @@ export function requireJson(req: Request): void {
 export const DEFAULT_JSON_BODY_MAX_BYTES = 65_536
 /** Enough for meeting transcript plain_text (schema max 500_000 chars) + envelope. */
 export const TRANSCRIPT_JSON_BODY_MAX_BYTES = 600_000
+/** Enough for multi-turn AI assistant conversations with tool outputs and UI specs. */
+export const ASSISTANT_MESSAGES_JSON_BODY_MAX_BYTES = 2_000_000
 
 export async function jsonBody(
   req: Request,
