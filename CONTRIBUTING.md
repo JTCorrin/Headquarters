@@ -1,6 +1,6 @@
 # Contributing to Headquarters
 
-Thanks for your interest. Headquarters is source-available under the [Elastic License 2.0](LICENSE); by submitting a contribution you agree it is licensed under the same terms.
+Thanks for your interest. Headquarters is open source under the [MIT License](LICENSE); by submitting a contribution you agree it is licensed under the same terms.
 
 ## Development setup
 
@@ -37,7 +37,7 @@ See [Testing](README.md#testing) for end-to-end tests and Storybook.
 - Every schema change is a new file in `supabase/migrations/` (`supabase migration new <name>`). Never edit or rename a migration that has been merged; write a follow-up migration instead.
 - Migrations must replay cleanly from zero: run `supabase db reset --local` and `supabase test db` before pushing.
 - New tables need RLS enabled with organisation-scoped policies, plus pgTAP coverage in `supabase/tests/`.
-- Never change a hosted database through Studio without a matching committed migration.
+- Never change a production database through Studio without a matching committed migration.
 
 ## Secrets
 

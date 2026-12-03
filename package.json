@@ -2,7 +2,7 @@
 	"name": "crm-project",
 	"private": true,
 	"version": "0.0.1",
-	"license": "Elastic-2.0",
+	"license": "MIT",
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/JTCorrin/Headquarters.git"
