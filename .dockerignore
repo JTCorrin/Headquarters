@@ -8,7 +8,11 @@
 build
 node_modules
 storybook-static
-supabase
+# only what `supabase db push` needs at deploy time: the migrations and the project config.
+# Edge Functions, tests, seeds and any local .env stay out of the image
+supabase/*
+!supabase/config.toml
+!supabase/migrations
 tests
 test-results
 playwright-report
