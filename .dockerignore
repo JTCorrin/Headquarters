@@ -8,14 +8,16 @@
 build
 node_modules
 storybook-static
-# `supabase db push` runs at deploy time, and the CLI reads every file supabase/config.toml points
-# to before it does anything (the email templates, Edge Function entrypoints and import maps, the
-# seed). So supabase/ goes in, without its tests, notes, local CLI state or any .env file
+# `supabase db push` runs at pre-deploy time and validates every file path in
+# supabase/config.toml (email templates, Edge Function entrypoints/import maps,
+# seed.sql). Keep those in context while excluding tests, docs, CLI state, and secrets.
 supabase/tests
 supabase/*.md
 supabase/.temp
 supabase/.branches
+supabase/.env*
 supabase/**/.env*
+supabase/functions/**/*.test.ts
 tests
 test-results
 playwright-report
