@@ -1,6 +1,8 @@
 import { isApiClientError } from '../errors.js';
 import type { ApiRequestFn } from '../request.js';
 import type {
+	ApiMailboxOAuthProvider,
+	ApiMailboxOAuthStart,
 	ApiOrgAgentEmailAccount,
 	ApiOrgAgentEmailPutBody,
 	ApiOrgAgentEmailRun,
@@ -78,6 +80,25 @@ export function createOrgAgentEmailEndpoints(request: ApiRequestFn): OrgAgentEma
 				orgScoped: true,
 				signal
 			});
+		},
+		startOAuth: async (provider: ApiMailboxOAuthProvider, signal) => {
+			const { data } = await request<ApiMailboxOAuthStart>(
+				`/api/v1/organisation/agent-email/oauth/start?provider=${encodeURIComponent(provider)}`,
+				{ orgScoped: true, signal }
+			);
+			return data;
+		},
+		completeOAuth: async (params: { code: string; state: string }, signal) => {
+			const { data } = await request<ApiOrgAgentEmailAccount>(
+				'/api/v1/organisation/agent-email/oauth/callback',
+				{
+					method: 'POST',
+					body: params,
+					orgScoped: true,
+					signal
+				}
+			);
+			return data;
 		}
 	};
 }

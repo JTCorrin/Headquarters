@@ -1,6 +1,12 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { ImapSecurity } from './imap-inbound.ts'
-import type { SmtpSecurity } from './smtp-outbound.ts'
+import type { ImapAuth, ImapSecurity } from './imap-inbound.ts'
+import {
+  ensureMailboxAccessToken,
+  type MailboxOAuthProvider,
+  parseMailboxTokenBlob,
+  serializeMailboxTokenBlob,
+} from './mailbox-oauth.ts'
+import type { SmtpAuth, SmtpSecurity } from './smtp-outbound.ts'
 
 export type OrgAgentEmailCredentialRow = {
   id: string
@@ -8,6 +14,9 @@ export type OrgAgentEmailCredentialRow = {
   email_address: string
   display_name: string | null
   reply_to: string | null
+  auth_mode: 'password' | 'oauth'
+  oauth_provider: MailboxOAuthProvider | null
+  token_blob: string | null
   smtp_host: string
   smtp_port: number
   smtp_security: SmtpSecurity
@@ -24,6 +33,12 @@ export type OrgAgentEmailCredentialRow = {
   status: 'pending' | 'active' | 'error' | 'disabled'
 }
 
+export type ResolvedOrgAgentEmailAuth = {
+  creds: OrgAgentEmailCredentialRow
+  smtpAuth: SmtpAuth
+  imapAuth: ImapAuth | null
+}
+
 function parseSecurity(raw: unknown): SmtpSecurity {
   const value = String(raw ?? 'tls')
   return value === 'starttls' || value === 'none' ? value : 'tls'
@@ -36,6 +51,11 @@ function asCredentialRow(raw: unknown): OrgAgentEmailCredentialRow | null {
   const status = statusRaw === 'active' || statusRaw === 'error' || statusRaw === 'disabled'
     ? statusRaw
     : 'pending'
+  const authMode = row.auth_mode === 'oauth' ? 'oauth' : 'password'
+  const oauthProvider: MailboxOAuthProvider | null =
+    row.oauth_provider === 'microsoft' || row.oauth_provider === 'google'
+      ? row.oauth_provider
+      : null
   const smtpUsername = String(row.smtp_username ?? '')
   return {
     id: String(row.id ?? ''),
@@ -47,6 +67,9 @@ function asCredentialRow(raw: unknown): OrgAgentEmailCredentialRow | null {
     reply_to: typeof row.reply_to === 'string' && row.reply_to.trim()
       ? row.reply_to.trim()
       : null,
+    auth_mode: authMode,
+    oauth_provider: oauthProvider,
+    token_blob: typeof row.token_blob === 'string' ? row.token_blob : null,
     smtp_host: String(row.smtp_host ?? ''),
     smtp_port: Number(row.smtp_port ?? 465),
     smtp_security: parseSecurity(row.smtp_security),
@@ -92,4 +115,66 @@ export async function readOrgAgentEmailCredentials(
   })
   if (error) throw error
   return asCredentialRow(data)
+}
+
+/**
+ * Resolves live SMTP and IMAP auth objects (password or auto-refreshed OAuth XOAUTH2)
+ * for an organisation's Agent Email account.
+ */
+export async function resolveOrgAgentEmailAuth(
+  service: SupabaseClient,
+  orgId: string,
+  preloaded?: OrgAgentEmailCredentialRow | null,
+): Promise<ResolvedOrgAgentEmailAuth | null> {
+  const creds = preloaded === undefined
+    ? await readOrgAgentEmailCredentials(service, orgId)
+    : preloaded
+  if (!creds) return null
+
+  const smtpUsername = (creds.smtp_username || creds.email_address).trim()
+  const imapUsername = (creds.imap_username || smtpUsername).trim()
+  if (!smtpUsername) return null
+
+  if (creds.auth_mode === 'oauth') {
+    const provider = creds.oauth_provider
+    if (!provider || !creds.token_blob) return null
+    const blob = parseMailboxTokenBlob(creds.token_blob)
+    const ensured = await ensureMailboxAccessToken(provider, blob)
+    if (ensured.refreshed) {
+      await service.rpc('update_org_agent_email_oauth_token_blob', {
+        p_org_id: orgId,
+        p_token_blob: serializeMailboxTokenBlob(ensured.blob),
+      })
+    }
+    return {
+      creds,
+      smtpAuth: {
+        type: 'xoauth2',
+        username: smtpUsername,
+        accessToken: ensured.accessToken,
+      },
+      imapAuth: {
+        type: 'xoauth2',
+        username: imapUsername,
+        accessToken: ensured.accessToken,
+      },
+    }
+  }
+
+  if (!creds.smtp_password) return null
+  return {
+    creds,
+    smtpAuth: {
+      type: 'password',
+      username: smtpUsername,
+      password: creds.smtp_password,
+    },
+    imapAuth: creds.imap_password
+      ? {
+        type: 'password',
+        username: imapUsername,
+        password: creds.imap_password,
+      }
+      : null,
+  }
 }

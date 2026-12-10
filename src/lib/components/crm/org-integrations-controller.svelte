@@ -623,6 +623,30 @@
 		}
 	}
 
+	async function onAgentEmailOAuthConnect(
+		provider: 'microsoft' | 'google'
+	): Promise<OrgAgentEmailActionFeedback | false> {
+		const epoch = captureEpoch();
+		try {
+			const result = await api.orgAgentEmail.startOAuth(provider);
+			if (isStale(epoch)) return false;
+			window.location.assign(result.url);
+			return {
+				ok: true,
+				message: `Redirecting to ${provider === 'microsoft' ? 'Microsoft 365' : 'Google'}…`
+			};
+		} catch (error) {
+			if (isStale(epoch)) return false;
+			return {
+				ok: false,
+				message: userMessage(
+					error,
+					`Could not start ${provider === 'microsoft' ? 'Microsoft' : 'Google'} sign-in.`
+				)
+			};
+		}
+	}
+
 	function onSwitchOrg(orgId: string) {
 		switchError = null;
 		busy = true;
@@ -696,6 +720,7 @@
 					{onAgentEmailTest}
 					{onAgentEmailSync}
 					{onAgentEmailDisconnect}
+					{onAgentEmailOAuthConnect}
 					{onInvoiceEmailSubmit}
 					{onInvoiceEmailTest}
 					{onInvoiceEmailDisconnect}

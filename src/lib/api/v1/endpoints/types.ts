@@ -279,6 +279,14 @@ export interface OrgAgentEmailEndpoints {
 	sync(signal?: AbortSignal): Promise<ApiOrgAgentEmailSyncResult>;
 	listRuns(limit?: number, signal?: AbortSignal): Promise<ApiOrgAgentEmailRun[]>;
 	disconnect(signal?: AbortSignal): Promise<void>;
+	startOAuth(
+		provider: ApiMailboxOAuthProvider,
+		signal?: AbortSignal
+	): Promise<ApiMailboxOAuthStart>;
+	completeOAuth(
+		params: { code: string; state: string },
+		signal?: AbortSignal
+	): Promise<ApiOrgAgentEmailAccount>;
 }
 
 export interface TaxRatesEndpoints {

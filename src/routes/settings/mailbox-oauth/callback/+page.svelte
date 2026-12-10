@@ -8,9 +8,15 @@
 
 	const api = getApiV1Client();
 	const settingsHref = resolve('/settings');
+	const integrationsHref = resolve('/org/integrations');
+
+	const stateFromUrl = $derived(page.url.searchParams.get('state')?.trim() ?? '');
+	const isAgentEmailFlow = $derived(stateFromUrl.startsWith('agent_'));
+	const backHref = $derived(isAgentEmailFlow ? integrationsHref : settingsHref);
+	const backLabel = $derived(isAgentEmailFlow ? 'Back to Integrations' : 'Back to Mail settings');
 
 	let status = $state<'working' | 'error'>('working');
-	let message = $state('Connecting your mailbox…');
+	let message = $state('Connecting mailbox…');
 
 	onMount(() => {
 		void (async () => {
@@ -27,19 +33,27 @@
 			const stateParam = params.get('state')?.trim() ?? '';
 			if (!code || !stateParam) {
 				status = 'error';
-				message = 'Missing OAuth code or state — start connect again from Mail settings.';
+				message = 'Missing OAuth code or state — start connect again from settings.';
 				return;
 			}
 
 			try {
-				await api.mailbox.completeOAuth({ code, state: stateParam });
-				await goto(settingsHref, { replaceState: true });
-				window.location.hash = 'mail';
+				if (stateParam.startsWith('agent_')) {
+					await api.orgAgentEmail.completeOAuth({ code, state: stateParam });
+					await goto(integrationsHref, { replaceState: true });
+					window.location.hash = 'agent-email';
+				} else {
+					await api.mailbox.completeOAuth({ code, state: stateParam });
+					await goto(settingsHref, { replaceState: true });
+					window.location.hash = 'mail';
+				}
 			} catch (err) {
 				status = 'error';
 				message = isApiClientError(err)
 					? err.message
-					: 'Could not finish mailbox connect. Try again from Mail settings.';
+					: isAgentEmailFlow
+						? 'Could not finish agent email connect. Try again from Integrations.'
+						: 'Could not finish mailbox connect. Try again from Mail settings.';
 			}
 		})();
 	});
@@ -48,13 +62,17 @@
 <main class="flex min-h-svh items-center justify-center bg-background p-6 text-foreground">
 	<div class="max-w-md space-y-3 text-center" data-testid="mailbox-oauth-callback">
 		<p class="font-medium">
-			{status === 'working' ? 'Finishing mailbox connect' : 'Mailbox connect failed'}
+			{status === 'working'
+				? isAgentEmailFlow
+					? 'Finishing agent email connect'
+					: 'Finishing mailbox connect'
+				: 'Mailbox connect failed'}
 		</p>
 		<p class="text-sm text-muted-foreground" role={status === 'error' ? 'alert' : 'status'}>
 			{message}
 		</p>
 		{#if status === 'error'}
-			<a class="text-sm underline" href={settingsHref}>Back to Mail settings</a>
+			<a class="text-sm underline" href={backHref}>{backLabel}</a>
 		{/if}
 	</div>
 </main>

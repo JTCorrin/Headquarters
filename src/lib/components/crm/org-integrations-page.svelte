@@ -85,6 +85,13 @@
 			| void
 			| Promise<OrgAgentEmailActionFeedback | false | void>;
 		onAgentEmailDisconnect?: () => boolean | void | Promise<boolean | void>;
+		onAgentEmailOAuthConnect?: (
+			provider: 'microsoft' | 'google'
+		) =>
+			| OrgAgentEmailActionFeedback
+			| false
+			| void
+			| Promise<OrgAgentEmailActionFeedback | false | void>;
 		onInvoiceEmailSubmit?: () => boolean | void | Promise<boolean | void>;
 		onInvoiceEmailTest?: () =>
 			| OrgInvoiceEmailTestFeedback
@@ -124,6 +131,7 @@
 		onAgentEmailTest,
 		onAgentEmailSync,
 		onAgentEmailDisconnect,
+		onAgentEmailOAuthConnect,
 		onInvoiceEmailSubmit,
 		onInvoiceEmailTest,
 		onInvoiceEmailDisconnect
@@ -423,6 +431,7 @@
 							onTest={onAgentEmailTest}
 							onSync={onAgentEmailSync}
 							onDisconnect={onAgentEmailDisconnect}
+							onOAuthConnect={onAgentEmailOAuthConnect}
 						/>
 					{:else if agentEmailAccount}
 						<div

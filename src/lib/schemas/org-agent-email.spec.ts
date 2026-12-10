@@ -25,7 +25,7 @@ describe('org-agent-email schema & permissions', () => {
 		expect(gmail.imapPort).toBe('993');
 
 		const outlook = applyOrgAgentEmailPreset(base, 'outlook');
-		expect(outlook.smtpHost).toBe('smtp-mail.outlook.com');
+		expect(outlook.smtpHost).toBe('smtp.office365.com');
 		expect(outlook.smtpPort).toBe('587');
 		expect(outlook.smtpSecurity).toBe('starttls');
 		expect(outlook.imapHost).toBe('outlook.office365.com');

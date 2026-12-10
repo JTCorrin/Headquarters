@@ -33,7 +33,7 @@ export const orgAgentEmailPresetDefaults: Record<
 		imapSecurity: 'tls'
 	},
 	outlook: {
-		smtpHost: 'smtp-mail.outlook.com',
+		smtpHost: 'smtp.office365.com',
 		smtpPort: '587',
 		smtpSecurity: 'starttls',
 		imapHost: 'outlook.office365.com',
@@ -132,6 +132,8 @@ export interface OrgAgentEmailAccountResource {
 	email_address: string;
 	display_name: string | null;
 	reply_to: string | null;
+	auth_mode?: 'password' | 'oauth';
+	oauth_provider?: 'microsoft' | 'google' | null;
 	smtp_host: string;
 	smtp_port: number;
 	smtp_security: OrgAgentEmailSecurity;

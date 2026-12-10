@@ -29,6 +29,7 @@ import {
   formatAgentFromHeader,
   type OrgAgentEmailCredentialRow,
   readOrgAgentEmailCredentials,
+  resolveOrgAgentEmailAuth,
 } from './org-agent-email-credentials.ts'
 import {
   generateOutboundMessageId,
@@ -876,8 +877,9 @@ async function processSingleInboundMessage(
         callTool(mcpAuth, name, args, `agent-email-${runId.slice(0, 8)}`),
     })
 
-    if (!creds.smtp_password) {
-      throw new Error('Agent SMTP password is not configured')
+    const resolvedAuth = await resolveOrgAgentEmailAuth(service, creds.org_id, creds)
+    if (!resolvedAuth) {
+      throw new Error('Agent SMTP credentials are not configured')
     }
 
     const outboundMessageId = generateOutboundMessageId(creds.email_address)
@@ -885,11 +887,7 @@ async function processSingleInboundMessage(
       host: creds.smtp_host,
       port: creds.smtp_port,
       security: creds.smtp_security,
-      auth: {
-        type: 'password',
-        username: creds.smtp_username,
-        password: creds.smtp_password,
-      },
+      auth: resolvedAuth.smtpAuth,
       from: formatAgentFromHeader(creds),
       to: sender.email,
       replyTo: creds.reply_to ?? creds.email_address,
@@ -989,10 +987,11 @@ export async function runAgentEmailSyncCycle(
 
   try {
     const creds = await readOrgAgentEmailCredentials(service, orgId)
+    const resolvedAuth = creds ? await resolveOrgAgentEmailAuth(service, orgId, creds) : null
     if (!creds || !creds.inbound_enabled || !creds.imap_host || !creds.imap_port) {
       errorCode = 'imap_not_configured'
       errorMessage = 'Inbound IMAP settings are incomplete'
-    } else if (!creds.imap_password) {
+    } else if (!resolvedAuth?.imapAuth) {
       errorCode = 'credentials_missing'
       errorMessage = 'IMAP credentials are missing'
     } else if (isSyntheticImapHost(creds.imap_host)) {
@@ -1017,11 +1016,7 @@ export async function runAgentEmailSyncCycle(
         host: creds.imap_host,
         port: creds.imap_port,
         security: imapSecurity,
-        auth: {
-          type: 'password',
-          username: creds.imap_username,
-          password: creds.imap_password,
-        },
+        auth: resolvedAuth.imapAuth,
         lookbackDays: 2,
         maxMessages: MAX_INBOUND_PER_CYCLE,
         maxBodyBytes: 65_536,

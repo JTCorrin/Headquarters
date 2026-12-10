@@ -461,7 +461,9 @@ async function routeOrgScoped(
     path === '/api/v1/organisation/agent-email' ||
     path === '/api/v1/organisation/agent-email/test' ||
     path === '/api/v1/organisation/agent-email/sync' ||
-    path === '/api/v1/organisation/agent-email/runs'
+    path === '/api/v1/organisation/agent-email/runs' ||
+    path === '/api/v1/organisation/agent-email/oauth/start' ||
+    path === '/api/v1/organisation/agent-email/oauth/callback'
   ) {
     return await handleOrgAgentEmail(
       req,

@@ -3803,6 +3803,46 @@ export type Database = {
         Args: { p_org_id: string }
         Returns: Json
       }
+      create_org_agent_email_oauth_state: {
+        Args: {
+          p_org_id: string
+          p_state: string
+          p_provider: string
+          p_ttl_seconds?: number
+        }
+        Returns: undefined
+      }
+      consume_org_agent_email_oauth_state: {
+        Args: {
+          p_org_id: string
+          p_state: string
+        }
+        Returns: Json
+      }
+      upsert_org_agent_email_oauth: {
+        Args: {
+          p_org_id: string
+          p_provider: string
+          p_token_blob: string
+          p_email_address: string
+          p_display_name?: string | null
+          p_smtp_host?: string | null
+          p_smtp_port?: number | null
+          p_smtp_security?: string | null
+          p_imap_host?: string | null
+          p_imap_port?: number | null
+          p_imap_security?: string | null
+          p_username?: string | null
+        }
+        Returns: Json
+      }
+      update_org_agent_email_oauth_token_blob: {
+        Args: {
+          p_org_id: string
+          p_token_blob: string
+        }
+        Returns: undefined
+      }
       claim_agent_email_sync_lease: {
         Args: { p_account_id: string; p_holder: string; p_lease_seconds?: number }
         Returns: Json

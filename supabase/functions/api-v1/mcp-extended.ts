@@ -2,7 +2,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '../_shared/database.ts'
 import {
   formatAgentFromHeader,
-  readOrgAgentEmailCredentials,
+  resolveOrgAgentEmailAuth,
 } from '../_shared/org-agent-email-credentials.ts'
 import { generateOutboundMessageId, sendSmtpMail, SmtpSendError } from '../_shared/smtp-outbound.ts'
 import { handleBills } from './bills.ts'
@@ -1435,14 +1435,15 @@ export async function callExtendedTool(
         auth: { persistSession: false, autoRefreshToken: false },
       })
 
-      const creds = await readOrgAgentEmailCredentials(service, orgId)
-      if (!creds || creds.status !== 'active' || !creds.smtp_password) {
+      const resolved = await resolveOrgAgentEmailAuth(service, orgId)
+      if (!resolved || resolved.creds.status !== 'active') {
         throw new ApiError(
           409,
           'CONFLICT',
           'Headquarters Agent Email is not configured or active. Ask an Owner or Admin to configure it under Organisation → Integrations → Agent email.',
         )
       }
+      const { creds, smtpAuth } = resolved
 
       const messageId = generateOutboundMessageId(creds.email_address)
       try {
@@ -1450,11 +1451,7 @@ export async function callExtendedTool(
           host: creds.smtp_host,
           port: creds.smtp_port,
           security: creds.smtp_security,
-          auth: {
-            type: 'password',
-            username: creds.smtp_username,
-            password: creds.smtp_password,
-          },
+          auth: smtpAuth,
           from: formatAgentFromHeader(creds),
           to,
           cc,

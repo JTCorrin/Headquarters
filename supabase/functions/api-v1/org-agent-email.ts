@@ -12,7 +12,15 @@ import {
   SmtpSendError,
   isSyntheticSmtpHost,
 } from '../_shared/smtp-outbound.ts'
-import { readOrgAgentEmailCredentials } from '../_shared/org-agent-email-credentials.ts'
+import {
+  buildMailboxAuthUrl,
+  exchangeMailboxAuthCode,
+  isMailboxOAuthStubMode,
+  type MailboxOAuthProvider,
+  randomOAuthState,
+  serializeMailboxTokenBlob,
+} from '../_shared/mailbox-oauth.ts'
+import { resolveOrgAgentEmailAuth } from '../_shared/org-agent-email-credentials.ts'
 import { runAgentEmailSyncCycle } from '../_shared/agent-email-runner.ts'
 import { payloadHasForbiddenSecretKey } from './integrations.ts'
 import { ApiError, jsonBody, jsonResponse, parseLimit } from './http.ts'
@@ -77,8 +85,15 @@ function databaseError(error: { code?: string; message?: string }, requestId: st
   if (error.code === '42501' || message.includes('forbidden')) {
     return new ApiError(403, 'FORBIDDEN', 'Agent email operation is forbidden')
   }
-  if (error.code === 'P0002' || message.includes('not configured')) {
-    return new ApiError(404, 'NOT_FOUND', 'Agent email is not configured')
+  if (error.code === 'P0002' || message.includes('not configured') || message.includes('not found')) {
+    return new ApiError(
+      404,
+      'NOT_FOUND',
+      message.includes('oauth state') ? 'OAuth session not found — try connecting again.' : 'Agent email is not configured',
+    )
+  }
+  if (error.code === 'P0001' || message.includes('expired')) {
+    return new ApiError(410, 'CONFLICT', 'OAuth session expired — start sign-in again.')
   }
   if (error.code === '22023') {
     return new ApiError(422, 'VALIDATION_ERROR', error.message ?? 'Agent email validation failed')
@@ -329,6 +344,198 @@ export function validateOrgAgentEmailBody(
   }
 }
 
+function parseAgentOAuthProvider(raw: unknown): MailboxOAuthProvider {
+  if (raw === 'microsoft' || raw === 'google') return raw
+  throw new ApiError(422, 'VALIDATION_ERROR', 'OAuth provider must be microsoft or google', {
+    provider: 'Must be microsoft or google',
+  })
+}
+
+function agentOAuthHosts(provider: MailboxOAuthProvider): {
+  smtp_host: string
+  smtp_port: number
+  smtp_security: 'tls' | 'starttls'
+  imap_host: string
+  imap_port: number
+  imap_security: 'tls' | 'starttls'
+} {
+  if (provider === 'microsoft') {
+    return {
+      smtp_host: 'smtp.office365.com',
+      smtp_port: 587,
+      smtp_security: 'starttls',
+      imap_host: 'outlook.office365.com',
+      imap_port: 993,
+      imap_security: 'tls',
+    }
+  }
+  return {
+    smtp_host: 'smtp.gmail.com',
+    smtp_port: 465,
+    smtp_security: 'tls',
+    imap_host: 'imap.gmail.com',
+    imap_port: 993,
+    imap_security: 'tls',
+  }
+}
+
+export const AGENT_EMAIL_OAUTH_STATE_PREFIX = 'agent_'
+
+async function oauthStart(
+  db: DatabaseClient,
+  orgId: string,
+  requestId: string,
+  req: Request,
+): Promise<Response> {
+  const url = new URL(req.url)
+  let providerRaw: unknown = url.searchParams.get('provider')
+  if (!providerRaw && req.method === 'POST') {
+    try {
+      const body = await req.json() as Record<string, unknown>
+      providerRaw = body.provider
+    } catch {
+      // ignore empty body
+    }
+  }
+  const provider = parseAgentOAuthProvider(providerRaw)
+  const state = `${AGENT_EMAIL_OAUTH_STATE_PREFIX}${randomOAuthState()}`
+
+  const { error } = await db.rpc('create_org_agent_email_oauth_state', {
+    p_org_id: orgId,
+    p_state: state,
+    p_provider: provider,
+    p_ttl_seconds: 600,
+  })
+  if (error) throw databaseError(error, requestId)
+
+  if (isMailboxOAuthStubMode()) {
+    const configured = provider === 'microsoft'
+      ? Deno.env.get('MICROSOFT_MAILBOX_REDIRECT_URI')?.trim()
+      : Deno.env.get('GOOGLE_MAILBOX_REDIRECT_URI')?.trim()
+    const redirectBase = configured && configured.length > 0
+      ? configured
+      : `${url.origin}/settings/mailbox-oauth/callback`
+    const stubUrl = new URL(redirectBase)
+    stubUrl.searchParams.set('code', 'stub')
+    stubUrl.searchParams.set('state', state)
+    stubUrl.searchParams.set('provider', provider)
+    return jsonResponse(
+      { data: { url: stubUrl.toString(), state, provider } },
+      200,
+      requestId,
+    )
+  }
+
+  try {
+    const authorizeUrl = buildMailboxAuthUrl({ provider, state })
+    return jsonResponse(
+      { data: { url: authorizeUrl, state, provider } },
+      200,
+      requestId,
+    )
+  } catch (err) {
+    console.error('Agent email OAuth start failed', {
+      request_id: requestId,
+      provider,
+      message: err instanceof Error ? err.message : 'unknown',
+    })
+    throw new ApiError(
+      503,
+      'INTERNAL_ERROR',
+      `${
+        provider === 'microsoft' ? 'Microsoft' : 'Google'
+      } mailbox OAuth is not configured on this environment. Set ${
+        provider === 'microsoft'
+          ? 'MICROSOFT_MAILBOX_CLIENT_ID, MICROSOFT_MAILBOX_CLIENT_SECRET, and MICROSOFT_MAILBOX_REDIRECT_URI'
+          : 'GOOGLE_MAILBOX_CLIENT_ID, GOOGLE_MAILBOX_CLIENT_SECRET, and GOOGLE_MAILBOX_REDIRECT_URI'
+      } on your Edge Functions service.`,
+    )
+  }
+}
+
+async function oauthCallback(
+  req: Request,
+  db: DatabaseClient,
+  orgId: string,
+  requestId: string,
+): Promise<Response> {
+  const url = new URL(req.url)
+  let code: string | null = url.searchParams.get('code')
+  let state: string | null = url.searchParams.get('state')
+  if (req.method === 'POST') {
+    try {
+      const body = await req.json() as Record<string, unknown>
+      if (typeof body.code === 'string') code = body.code
+      if (typeof body.state === 'string') state = body.state
+    } catch {
+      // keep query params
+    }
+  }
+  const cleanCode = code?.trim() ?? ''
+  const cleanState = state?.trim() ?? ''
+  if (!cleanCode || !cleanState) {
+    throw new ApiError(422, 'VALIDATION_ERROR', 'OAuth code and state are required')
+  }
+
+  const { data: consumed, error: consumeError } = await db.rpc(
+    'consume_org_agent_email_oauth_state',
+    {
+      p_org_id: orgId,
+      p_state: cleanState,
+    },
+  )
+  if (consumeError) throw databaseError(consumeError, requestId)
+  const provider = parseAgentOAuthProvider(
+    (consumed as { provider?: string } | null)?.provider ?? null,
+  )
+
+  let tokenBlob: string
+  let accountEmail: string
+  if (isMailboxOAuthStubMode() && cleanCode === 'stub') {
+    accountEmail = provider === 'microsoft'
+      ? 'agent-stub@outlook.example.test'
+      : 'agent-stub@gmail.example.test'
+    tokenBlob = serializeMailboxTokenBlob({
+      stub: true,
+      refresh_token: 'stub-refresh',
+      access_token: 'stub-access',
+      account_email: accountEmail,
+    })
+  } else {
+    try {
+      const exchanged = await exchangeMailboxAuthCode(provider, cleanCode)
+      tokenBlob = serializeMailboxTokenBlob(exchanged)
+      accountEmail = exchanged.account_email
+    } catch (err) {
+      console.error('Agent email OAuth exchange failed', {
+        request_id: requestId,
+        provider,
+        message: err instanceof Error ? err.message : 'unknown',
+      })
+      throw new ApiError(502, 'INTERNAL_ERROR', 'Agent email OAuth token exchange failed')
+    }
+  }
+
+  const hosts = agentOAuthHosts(provider)
+  const { data, error } = await db.rpc('upsert_org_agent_email_oauth', {
+    p_org_id: orgId,
+    p_provider: provider,
+    p_token_blob: tokenBlob,
+    p_email_address: accountEmail,
+    p_display_name: null,
+    p_smtp_host: hosts.smtp_host,
+    p_smtp_port: hosts.smtp_port,
+    p_smtp_security: hosts.smtp_security,
+    p_imap_host: hosts.imap_host,
+    p_imap_port: hosts.imap_port,
+    p_imap_security: hosts.imap_security,
+    p_username: accountEmail,
+  })
+  if (error) throw databaseError(error, requestId)
+  assertNoSecretEcho(data)
+  return jsonResponse({ data }, 200, requestId)
+}
+
 export async function handleOrgAgentEmail(
   req: Request,
   db: DatabaseClient,
@@ -386,6 +593,22 @@ export async function handleOrgAgentEmail(
     throw new ApiError(405, 'METHOD_NOT_ALLOWED', 'Method not allowed for agent email')
   }
 
+  if (path === '/api/v1/organisation/agent-email/oauth/start') {
+    if (req.method !== 'GET' && req.method !== 'POST') {
+      throw new ApiError(405, 'METHOD_NOT_ALLOWED', 'Method not allowed for agent email OAuth start')
+    }
+    assertCanManageAgentEmail(role)
+    return await oauthStart(db, orgId, requestId, req)
+  }
+
+  if (path === '/api/v1/organisation/agent-email/oauth/callback') {
+    if (req.method !== 'POST') {
+      throw new ApiError(405, 'METHOD_NOT_ALLOWED', 'Method not allowed for agent email OAuth callback')
+    }
+    assertCanManageAgentEmail(role)
+    return await oauthCallback(req, db, orgId, requestId)
+  }
+
   if (path === '/api/v1/organisation/agent-email/test') {
     if (req.method !== 'POST') {
       throw new ApiError(405, 'METHOD_NOT_ALLOWED', 'Method not allowed for agent email test')
@@ -393,13 +616,11 @@ export async function handleOrgAgentEmail(
     assertCanManageAgentEmail(role)
 
     const service = serviceRoleClient()
-    const creds = await readOrgAgentEmailCredentials(service, orgId)
-    if (!creds) {
-      throw new ApiError(404, 'NOT_FOUND', 'Agent email is not configured')
+    const resolved = await resolveOrgAgentEmailAuth(service, orgId)
+    if (!resolved) {
+      throw new ApiError(404, 'NOT_FOUND', 'Agent email is not configured or credentials are missing')
     }
-    if (!creds.smtp_password) {
-      throw new ApiError(409, 'CONFLICT', 'Agent SMTP credentials are missing')
-    }
+    const { creds, smtpAuth, imapAuth } = resolved
 
     let smtpOk = false
     let imapOk: boolean | null = creds.inbound_enabled ? false : null
@@ -412,23 +633,24 @@ export async function handleOrgAgentEmail(
           host: creds.smtp_host,
           port: creds.smtp_port,
           security: creds.smtp_security,
-          auth: {
-            type: 'password',
-            username: creds.smtp_username,
-            password: creds.smtp_password,
-          },
+          auth: smtpAuth,
         })
       }
       smtpOk = true
     } catch (err) {
       errorCode = err instanceof SmtpSendError ? err.code : 'smtp_test_failed'
-      errorMessage = err instanceof Error ? err.message : 'SMTP connection test failed'
+      if (err instanceof SmtpSendError && err.code === 'smtp_auth_disabled') {
+        errorMessage =
+          'Authenticated SMTP is disabled for this Microsoft 365 mailbox. Enable it in M365 Admin → Users → Mail → Manage email apps → Authenticated SMTP.'
+      } else {
+        errorMessage = err instanceof Error ? err.message : 'SMTP connection test failed'
+      }
     }
 
     if (smtpOk && creds.inbound_enabled) {
-      if (!creds.imap_host || !creds.imap_port || !creds.imap_password) {
+      if (!creds.imap_host || !creds.imap_port || !imapAuth) {
         errorCode = 'imap_not_configured'
-        errorMessage = 'IMAP host, port, and password are required for inbound reactions'
+        errorMessage = 'IMAP host, port, and credentials are required for inbound reactions'
       } else {
         try {
           if (!isSyntheticImapHost(creds.imap_host)) {
@@ -436,11 +658,7 @@ export async function handleOrgAgentEmail(
               host: creds.imap_host,
               port: creds.imap_port,
               security: creds.imap_security,
-              auth: {
-                type: 'password',
-                username: creds.imap_username,
-                password: creds.imap_password,
-              },
+              auth: imapAuth,
             })
           }
           imapOk = true

@@ -1826,6 +1826,8 @@ export interface ApiOrgAgentEmailAccount {
 	email_address: string;
 	display_name: string | null;
 	reply_to: string | null;
+	auth_mode?: 'password' | 'oauth';
+	oauth_provider?: 'microsoft' | 'google' | null;
 	smtp_host: string;
 	smtp_port: number;
 	smtp_security: 'tls' | 'starttls' | 'none';

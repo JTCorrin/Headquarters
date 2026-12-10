@@ -38,6 +38,13 @@
 			| void
 			| Promise<OrgAgentEmailActionFeedback | false | void>;
 		onDisconnect?: () => boolean | void | Promise<boolean | void>;
+		onOAuthConnect?: (
+			provider: 'microsoft' | 'google'
+		) =>
+			| OrgAgentEmailActionFeedback
+			| false
+			| void
+			| Promise<OrgAgentEmailActionFeedback | false | void>;
 	}
 
 	let {
@@ -50,7 +57,8 @@
 		onValidSubmit,
 		onTest,
 		onSync,
-		onDisconnect
+		onDisconnect,
+		onOAuthConnect
 	}: OrgAgentEmailFormProps = $props();
 
 	const formData = untrack(() => form.form);
@@ -62,13 +70,27 @@
 	let pendingTest = $state(false);
 	let pendingSync = $state(false);
 	let pendingDisconnect = $state(false);
+	let pendingOAuth = $state<'microsoft' | 'google' | null>(null);
 	let actionFeedback = $state<OrgAgentEmailActionFeedback | null>(null);
 	let submitLock = false;
 
 	const busy = $derived(
-		$submitting || pendingSubmit || pendingTest || pendingSync || pendingDisconnect
+		$submitting ||
+			pendingSubmit ||
+			pendingTest ||
+			pendingSync ||
+			pendingDisconnect ||
+			pendingOAuth !== null
 	);
 	const fieldsDisabled = $derived(busy || !canEdit);
+	const isOAuthConnected = $derived(account?.auth_mode === 'oauth');
+	const oauthProviderLabel = $derived(
+		account?.oauth_provider === 'microsoft'
+			? 'Microsoft 365'
+			: account?.oauth_provider === 'google'
+				? 'Google'
+				: null
+	);
 
 	const presetLabels: Record<OrgAgentEmailPreset, string> = {
 		gmail: 'Gmail',
@@ -138,6 +160,20 @@
 		}
 	}
 
+	async function handleOAuthConnect(provider: 'microsoft' | 'google') {
+		if (pendingOAuth || !onOAuthConnect || !canEdit) return;
+		pendingOAuth = provider;
+		actionFeedback = null;
+		try {
+			const result = await onOAuthConnect(provider);
+			if (result && typeof result === 'object' && 'ok' in result) {
+				actionFeedback = result;
+			}
+		} finally {
+			pendingOAuth = null;
+		}
+	}
+
 	function runStatusBadge(status: OrgAgentEmailRunResource['status']): string {
 		switch (status) {
 			case 'sent':
@@ -202,10 +238,76 @@
 			</div>
 		{/if}
 
-		{#if account?.smtp_credentials_configured}
+		{#if isOAuthConnected}
+			<p class="text-xs text-muted-foreground" data-testid="org-agent-email-oauth-status">
+				Connected via {oauthProviderLabel ?? 'OAuth'} (XOAUTH2) — no app password required. You can still
+				update display name, inbound reactions, or instructions below.
+			</p>
+		{:else if account?.smtp_credentials_configured}
 			<p class="text-xs text-muted-foreground" data-testid="org-agent-email-credentials-saved">
 				SMTP password saved — leave blank to keep it, or enter a new password to replace.
 			</p>
+		{/if}
+
+		{#if onOAuthConnect && canEdit}
+			<div
+				class="space-y-2.5 rounded-2xl border bg-muted/30 p-3.5"
+				data-testid="org-agent-email-oauth-connect"
+			>
+				<div>
+					<p class="text-sm font-medium">
+						{isOAuthConnected ? 'Reconnect mailbox with OAuth' : 'Quick connect (recommended)'}
+					</p>
+					<p class="text-xs text-muted-foreground">
+						Sign in directly as your agent mailbox (for example <code>robot@yourdomain.com</code>)
+						without needing an app password.
+					</p>
+				</div>
+				<div class="flex flex-wrap gap-2">
+					<Button
+						type="button"
+						variant="outline"
+						disabled={fieldsDisabled}
+						onclick={() => handleOAuthConnect('microsoft')}
+						data-testid="org-agent-email-oauth-microsoft"
+					>
+						<svg class="size-4" viewBox="0 0 21 21" aria-hidden="true" focusable="false">
+							<path fill="#f25022" d="M1 1h9v9H1z" />
+							<path fill="#00a4ef" d="M11 1h9v9h-9z" />
+							<path fill="#7fba00" d="M1 11h9v9H1z" />
+							<path fill="#ffb900" d="M11 11h9v9h-9z" />
+						</svg>
+						{pendingOAuth === 'microsoft' ? 'Connecting Microsoft…' : 'Sign in with Microsoft 365'}
+					</Button>
+					<Button
+						type="button"
+						variant="outline"
+						disabled={fieldsDisabled}
+						onclick={() => handleOAuthConnect('google')}
+						data-testid="org-agent-email-oauth-google"
+					>
+						<svg class="size-4" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+							<path
+								fill="#4285F4"
+								d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+							/>
+							<path
+								fill="#34A853"
+								d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+							/>
+							<path
+								fill="#FBBC05"
+								d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+							/>
+							<path
+								fill="#EA4335"
+								d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+							/>
+						</svg>
+						{pendingOAuth === 'google' ? 'Connecting Google…' : 'Sign in with Google'}
+					</Button>
+				</div>
+			</div>
 		{/if}
 
 		{#if account?.last_error_message || account?.last_error_code}
@@ -365,22 +467,26 @@
 					{/if}
 				</div>
 
-				<div class="space-y-2">
-					<Label for="org-agent-email-smtp-password">SMTP password</Label>
-					<Input
-						id="org-agent-email-smtp-password"
-						name="smtpPassword"
-						type="password"
-						autocomplete="new-password"
-						placeholder={account?.smtp_credentials_configured ? '•••••••• (saved)' : 'App password'}
-						disabled={fieldsDisabled}
-						bind:value={$formData.smtpPassword}
-						data-testid="org-agent-email-smtp-password"
-					/>
-					{#if $errors.smtpPassword?.[0]}
-						<p class="text-xs text-destructive">{$errors.smtpPassword[0]}</p>
-					{/if}
-				</div>
+				{#if !isOAuthConnected}
+					<div class="space-y-2">
+						<Label for="org-agent-email-smtp-password">SMTP password</Label>
+						<Input
+							id="org-agent-email-smtp-password"
+							name="smtpPassword"
+							type="password"
+							autocomplete="new-password"
+							placeholder={account?.smtp_credentials_configured
+								? '•••••••• (saved)'
+								: 'App password'}
+							disabled={fieldsDisabled}
+							bind:value={$formData.smtpPassword}
+							data-testid="org-agent-email-smtp-password"
+						/>
+						{#if $errors.smtpPassword?.[0]}
+							<p class="text-xs text-destructive">{$errors.smtpPassword[0]}</p>
+						{/if}
+					</div>
+				{/if}
 			</div>
 		</div>
 
@@ -476,21 +582,23 @@
 							/>
 						</div>
 
-						<div class="space-y-2">
-							<Label for="org-agent-email-imap-password">IMAP password (optional)</Label>
-							<Input
-								id="org-agent-email-imap-password"
-								name="imapPassword"
-								type="password"
-								autocomplete="new-password"
-								placeholder={account?.imap_has_separate_password
-									? '•••••••• (saved)'
-									: 'Defaults to SMTP password'}
-								disabled={fieldsDisabled}
-								bind:value={$formData.imapPassword}
-								data-testid="org-agent-email-imap-password"
-							/>
-						</div>
+						{#if !isOAuthConnected}
+							<div class="space-y-2">
+								<Label for="org-agent-email-imap-password">IMAP password (optional)</Label>
+								<Input
+									id="org-agent-email-imap-password"
+									name="imapPassword"
+									type="password"
+									autocomplete="new-password"
+									placeholder={account?.imap_has_separate_password
+										? '•••••••• (saved)'
+										: 'Defaults to SMTP password'}
+									disabled={fieldsDisabled}
+									bind:value={$formData.imapPassword}
+									data-testid="org-agent-email-imap-password"
+								/>
+							</div>
+						{/if}
 					</div>
 
 					<div class="grid gap-4 sm:grid-cols-3">
