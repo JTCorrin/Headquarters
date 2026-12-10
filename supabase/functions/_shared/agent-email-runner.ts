@@ -841,10 +841,18 @@ async function processSingleInboundMessage(
   const runId = runRow.id
 
   const finishRun = async (patch: Database['public']['Tables']['org_agent_email_runs']['Update']) => {
-    await service
+    const completedAt = new Date().toISOString()
+    const { error } = await service
       .from('org_agent_email_runs')
-      .update({ ...patch, completed_at: new Date().toISOString() })
+      .update({ ...patch, completed_at: completedAt })
       .eq('id', runId)
+    if (error && 'body_preview' in patch) {
+      const { body_preview: _drop, ...fallbackPatch } = patch
+      await service
+        .from('org_agent_email_runs')
+        .update({ ...fallbackPatch, completed_at: completedAt })
+        .eq('id', runId)
+    }
   }
 
   try {
@@ -978,6 +986,7 @@ async function processSingleInboundMessage(
       matched_role: sender.role,
       outbound_message_id: outboundMessageId,
       recipient_emails: [sender.email],
+      body_preview: replyText.trim().slice(0, 1000) || null,
       tool_calls_used: [...new Set(toolCallsUsed)],
       blocked_tools: [...new Set(blockedTools)],
       assistant_thread_id: threadId,

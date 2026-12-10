@@ -57,6 +57,7 @@ Deno.test('classifyInboundSuppression blocks self emails, auto-submitted, bulk, 
 Deno.test('filterAutonomousEmailTools enforces role scope and removes all sensitive/financial/email tools', () => {
   const sampleTools: McpToolDef[] = [
     { name: 'list_invoices', description: 'List', inputSchema: { type: 'object', properties: {} } },
+    { name: 'list_agent_email_runs', description: 'History', inputSchema: { type: 'object', properties: {} } },
     { name: 'create_task', description: 'Task', inputSchema: { type: 'object', properties: {} } },
     { name: 'send_invoice', description: 'Send', inputSchema: { type: 'object', properties: {} } },
     { name: 'create_payment', description: 'Pay', inputSchema: { type: 'object', properties: {} } },
@@ -74,14 +75,14 @@ Deno.test('filterAutonomousEmailTools enforces role scope and removes all sensit
   } satisfies McpAuth
 
   const memberAllowed = filterAutonomousEmailTools(sampleTools, memberAuth).map((t) => t.name)
-  assertEquals(memberAllowed, ['list_invoices', 'create_task'])
+  assertEquals(memberAllowed, ['list_invoices', 'list_agent_email_runs', 'create_task'])
 
   const billingAuth: McpAuth = {
     ...memberAuth,
     membership: { id: 'm2', role: 'billing' },
   }
   const billingAllowed = filterAutonomousEmailTools(sampleTools, billingAuth).map((t) => t.name)
-  assertEquals(billingAllowed, ['list_invoices'])
+  assertEquals(billingAllowed, ['list_invoices', 'list_agent_email_runs'])
   assertEquals(AUTONOMOUS_BLOCKED_TOOLS.has('send_agent_email'), true)
 })
 

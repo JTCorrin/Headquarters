@@ -76,6 +76,7 @@ const BILLING_ALLOWED_TOOLS = new Set([
   'list_org_timeline',
   'list_entity_timeline',
   'send_agent_email',
+  'list_agent_email_runs',
 ])
 
 const WRITE_TOOL_PREFIXES = [
@@ -555,6 +556,33 @@ export const EXTENDED_TOOLS: McpToolDef[] = [
         reply_to: { type: 'string', description: 'Optional Reply-To email address.' },
       },
       required: ['to', 'subject', 'body_text'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'list_agent_email_runs',
+    description:
+      'List recent emails sent by or received/replied to via the organisation’s Headquarters AI Agent mailbox (including subject, recipients, status, timestamps, and a short body preview). Owners and admins see all organisation runs; other roles see only their own.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        direction: {
+          type: 'string',
+          enum: ['inbound', 'outbound'],
+          description: 'Optional filter: outbound (sent by agent) or inbound (emailed to agent).',
+        },
+        status: {
+          type: 'string',
+          enum: ['sent', 'replied', 'ignored', 'failed', 'processing'],
+          description: 'Optional status filter.',
+        },
+        limit: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 50,
+          description: 'Maximum number of recent runs to return (default 20).',
+        },
+      },
       additionalProperties: false,
     },
   },
@@ -1445,6 +1473,14 @@ export async function callExtendedTool(
       }
       const { creds, smtpAuth } = resolved
 
+      const insertRun = async (row: Record<string, unknown>) => {
+        const { error } = await service.from('org_agent_email_runs').insert(row)
+        if (error && 'body_preview' in row) {
+          const { body_preview: _drop, ...fallbackRow } = row
+          await service.from('org_agent_email_runs').insert(fallbackRow)
+        }
+      }
+
       const messageId = generateOutboundMessageId(creds.email_address)
       try {
         await sendSmtpMail({
@@ -1462,7 +1498,7 @@ export async function callExtendedTool(
         })
       } catch (err) {
         const detail = err instanceof SmtpSendError ? err.message : 'SMTP delivery failed'
-        await service.from('org_agent_email_runs').insert({
+        await insertRun({
           org_id: orgId,
           account_id: creds.id,
           direction: 'outbound',
@@ -1471,6 +1507,7 @@ export async function callExtendedTool(
           matched_membership_id: auth.membership.id,
           matched_role: role,
           subject,
+          body_preview: bodyText.trim().slice(0, 1000) || null,
           status: 'failed',
           error_message: detail.slice(0, 500),
           completed_at: new Date().toISOString(),
@@ -1478,7 +1515,7 @@ export async function callExtendedTool(
         throw new ApiError(502, 'UPSTREAM_ERROR', `Failed to send agent email: ${detail}`)
       }
 
-      await service.from('org_agent_email_runs').insert({
+      await insertRun({
         org_id: orgId,
         account_id: creds.id,
         direction: 'outbound',
@@ -1488,6 +1525,7 @@ export async function callExtendedTool(
         matched_membership_id: auth.membership.id,
         matched_role: role,
         subject,
+        body_preview: bodyText.trim().slice(0, 1000) || null,
         status: 'sent',
         tool_calls_used: ['send_agent_email'],
         completed_at: new Date().toISOString(),
@@ -1500,6 +1538,53 @@ export async function callExtendedTool(
         ...(cc.length > 0 ? { cc } : {}),
         subject,
         message_id: messageId,
+      })
+    }
+
+    case 'list_agent_email_runs': {
+      const rawLimit = typeof args.limit === 'number' && Number.isInteger(args.limit)
+        ? args.limit
+        : 20
+      const limit = Math.min(Math.max(rawLimit, 1), 50)
+      const direction = typeof args.direction === 'string' &&
+          (args.direction === 'inbound' || args.direction === 'outbound')
+        ? args.direction
+        : null
+      const status = typeof args.status === 'string' &&
+          ['sent', 'replied', 'ignored', 'failed', 'processing'].includes(args.status)
+        ? args.status
+        : null
+
+      const baseCols =
+        'id,direction,sender_email,recipient_emails,matched_membership_id,matched_role,subject,status,ignore_reason,error_message,tool_calls_used,blocked_tools,assistant_thread_id,created_at,completed_at'
+      const buildQuery = (cols: string) => {
+        let q = db
+          .from('org_agent_email_runs')
+          .select(cols)
+          .eq('org_id', orgId)
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: false })
+          .limit(limit)
+        if (role !== 'owner' && role !== 'admin') {
+          q = q.eq('matched_membership_id', auth.membership.id)
+        }
+        if (direction) q = q.eq('direction', direction)
+        if (status) q = q.eq('status', status)
+        return q
+      }
+
+      let { data, error } = await buildQuery(`${baseCols},body_preview`)
+      if (error) {
+        const fallback = await buildQuery(baseCols)
+        data = fallback.data
+        error = fallback.error
+      }
+      if (error) {
+        throw new ApiError(500, 'INTERNAL_ERROR', 'Could not load agent email history')
+      }
+      return toolSuccess({
+        data: Array.isArray(data) ? data : [],
+        scope: role === 'owner' || role === 'admin' ? 'organisation' : 'own',
       })
     }
 

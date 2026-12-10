@@ -1334,6 +1334,7 @@ export type OrgAgentEmailRunRow = {
   matched_role: string | null
   assistant_thread_id: string | null
   subject: string | null
+  body_preview: string | null
   status: 'processing' | 'replied' | 'sent' | 'ignored' | 'failed'
   ignore_reason: string | null
   error_message: string | null
