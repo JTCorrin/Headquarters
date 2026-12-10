@@ -21,7 +21,8 @@ import {
 	createLanguageModel,
 	isAssistantStubMode,
 	resolveOrgAiTransport,
-	resolveUpstreamBase
+	resolveUpstreamBase,
+	type AssistantOrgProfile
 } from '$lib/server/assistant/provider.js';
 import {
 	formatStreamError,
@@ -48,6 +49,23 @@ function jsonError(status: number, code: string, message: string): Response {
 	});
 }
 
+function formatOrgProfileLines(orgName: string, profile?: AssistantOrgProfile | null): string[] {
+	if (!profile) return [];
+	const lines: string[] = [];
+	if (profile.legalName && profile.legalName.toLowerCase() !== orgName.trim().toLowerCase()) {
+		lines.push(`- Legal name: ${profile.legalName}`);
+	}
+	if (profile.websiteUrl) lines.push(`- Website: ${profile.websiteUrl}`);
+	if (profile.phone) lines.push(`- Phone: ${profile.phone}`);
+	if (profile.billingEmail) lines.push(`- Billing email: ${profile.billingEmail}`);
+	if (profile.address) {
+		lines.push(`- Address: ${profile.address}`);
+	} else if (profile.countryCode) {
+		lines.push(`- Country: ${profile.countryCode}`);
+	}
+	return lines;
+}
+
 function buildSystemPrompt(ctx: {
 	orgName: string;
 	currency: string;
@@ -57,8 +75,13 @@ function buildSystemPrompt(ctx: {
 	pageContext: string | null;
 	currentUserEmail?: string | null;
 	agentEmailAddress?: string | null;
+	orgProfile?: AssistantOrgProfile | null;
 }): string {
 	const today = new Date().toISOString().slice(0, 10);
+	const orgProfileLines = formatOrgProfileLines(ctx.orgName, ctx.orgProfile);
+	const businessSummaryBlock = ctx.orgProfile?.businessSummary
+		? ['', 'About this organisation:', ctx.orgProfile.businessSummary]
+		: [];
 	if (ctx.role === 'billing') {
 		const lines = [
 			`You are the AI Accounting & Bookkeeping Assistant for **${ctx.orgName}** inside Headquarters.`,
@@ -68,6 +91,7 @@ function buildSystemPrompt(ctx: {
 			`Workspace context:`,
 			`- Today's date (UTC): ${today}`,
 			`- Organisation: ${ctx.orgName}`,
+			...orgProfileLines,
 			`- Default currency: ${ctx.currency}`,
 			`- Timezone: ${ctx.timezone}`,
 			`- User role: Accountant / Billing (read-only financial access)`,
@@ -78,6 +102,7 @@ function buildSystemPrompt(ctx: {
 					]
 				: []),
 			...(ctx.pageContext ? [`- Active page context: ${ctx.pageContext}`] : []),
+			...businessSummaryBlock,
 			``,
 			`Operating rules:`,
 			`1. Use the available read-only MCP tools to look up live financial facts before answering — never guess client/vendor names, invoice numbers, tax amounts, balances, or counts.`,
@@ -99,6 +124,7 @@ function buildSystemPrompt(ctx: {
 		`Workspace context:`,
 		`- Today's date (UTC): ${today}`,
 		`- Organisation: ${ctx.orgName}`,
+		...orgProfileLines,
 		`- Default currency: ${ctx.currency}`,
 		`- Timezone: ${ctx.timezone}`,
 		`- User role: ${ctx.role}`,
@@ -112,6 +138,7 @@ function buildSystemPrompt(ctx: {
 					`- Agent email mailbox: not configured yet (an Owner or Admin can connect one under Organisation → Integrations → Agent email)`
 				]),
 		...(ctx.pageContext ? [`- Active page context: ${ctx.pageContext}`] : []),
+		...businessSummaryBlock,
 		``,
 		`Operating rules:`,
 		`1. Use the MCP tools to look up live facts before answering — never guess client names, balances, IDs, or counts.`,
@@ -351,7 +378,8 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 				currentUserEmail: aiTransport.currentUserEmail ?? null,
 				agentEmailAddress: aiTransport.agentEmailConfigured
 					? (aiTransport.agentEmailAddress ?? null)
-					: null
+					: null,
+				orgProfile: aiTransport.orgProfile ?? null
 			}),
 			messages: modelMessages,
 			tools,

@@ -1,6 +1,7 @@
-import { assertEquals } from '@std/assert'
+import { assertEquals, assertStringIncludes } from '@std/assert'
 import {
   AUTONOMOUS_BLOCKED_TOOLS,
+  buildInboundEmailSystemPrompt,
   classifyInboundSuppression,
   filterAutonomousEmailTools,
   runAgentEmailPromptLoop,
@@ -156,4 +157,34 @@ Deno.test('runAgentEmailPromptLoop runs safe tools and blocks sensitive tool att
     result.replyText,
     'You have 1 overdue invoice. Recording payments requires approval in Headquarters.',
   )
+})
+
+Deno.test('buildInboundEmailSystemPrompt injects org profile details and business summary', () => {
+  const prompt = buildInboundEmailSystemPrompt({
+    orgName: 'Corrin Data',
+    currency: 'GBP',
+    timezone: 'Europe/London',
+    orgProfile: {
+      legalName: 'Corrin Data Ltd',
+      websiteUrl: 'https://corrindata.com',
+      phone: '+44 20 7946 0000',
+      billingEmail: 'billing@corrindata.com',
+      address: '12 Harbour Rd, London, GB',
+      countryCode: 'GB',
+      businessSummary: 'We build modern data platforms and AI workflows.',
+    },
+    sender: {
+      membership_id: 'm1',
+      user_id: 'u1',
+      role: 'owner',
+      display_name: 'Joe Corrin',
+      email: 'joe@corrindata.com',
+    },
+    customInstructions: 'Always sign off warmly.',
+  })
+
+  assertStringIncludes(prompt, 'Legal name: Corrin Data Ltd.')
+  assertStringIncludes(prompt, 'Website: https://corrindata.com.')
+  assertStringIncludes(prompt, 'About this organisation:\nWe build modern data platforms and AI workflows.')
+  assertStringIncludes(prompt, 'Organisation instructions:\nAlways sign off warmly.')
 })

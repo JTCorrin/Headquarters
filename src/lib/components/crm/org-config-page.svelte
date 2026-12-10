@@ -78,7 +78,8 @@
 				timezone: 'UTC',
 				currency: 'GBP',
 				locale: 'en-GB',
-				themeDefault: 'system' as const
+				themeDefault: 'system' as const,
+				businessSummary: ''
 			},
 			zod4(organisationConfigSchema)
 		),

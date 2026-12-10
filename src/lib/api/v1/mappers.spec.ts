@@ -201,13 +201,15 @@ describe('api mappers', () => {
 				timezone: 'Europe/London',
 				currency: 'GBP',
 				locale: 'en-GB',
-				themeDefault: 'system'
+				themeDefault: 'system',
+				businessSummary: '  Boutique data consultancy.  '
 			})
 		).toMatchObject({
 			billing_email: 'billing@corrin.test',
 			address_line1: '12 Harbour Rd',
 			phone: null,
-			city: 'London'
+			city: 'London',
+			business_summary: 'Boutique data consultancy.'
 		});
 		expect(toOrganisationBrandingResource(config)).toMatchObject({
 			legal_name: 'Corrin Data Ltd',

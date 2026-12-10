@@ -34,6 +34,7 @@
 				currency: 'GBP',
 				locale: 'en-GB',
 				themeDefault: 'system',
+				businessSummary: '',
 				...initial
 			},
 			zod4(organisationConfigSchema)

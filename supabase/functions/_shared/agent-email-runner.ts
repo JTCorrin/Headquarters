@@ -661,18 +661,73 @@ export async function runAgentEmailPromptLoop(
   return { replyText: finalText, toolCallsUsed, blockedTools }
 }
 
-function buildInboundEmailSystemPrompt(ctx: {
+export interface AgentEmailOrgInfo {
+  name: string
+  currency: string
+  timezone: string
+  legalName?: string | null
+  websiteUrl?: string | null
+  phone?: string | null
+  billingEmail?: string | null
+  address?: string | null
+  countryCode?: string | null
+  businessSummary?: string | null
+}
+
+function cleanOrgText(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim() : null
+}
+
+function formatOrgAddressLine(row: Record<string, unknown>): string | null {
+  const parts = [
+    row.address_line1,
+    row.address_line2,
+    row.city,
+    row.region,
+    row.postal_code,
+    row.country_code,
+  ]
+    .map((value) => cleanOrgText(value))
+    .filter((value): value is string => value !== null)
+  return parts.length > 0 ? parts.join(', ') : null
+}
+
+export function buildInboundEmailSystemPrompt(ctx: {
   orgName: string
   currency: string
   timezone: string
+  orgProfile?: Omit<AgentEmailOrgInfo, 'name' | 'currency' | 'timezone'> | null
   sender: MatchedOrgMember
   customInstructions: string | null
 }): string {
   const today = new Date().toISOString().slice(0, 10)
+  const profileLines: string[] = []
+  const profile = ctx.orgProfile
+  if (
+    profile?.legalName &&
+    profile.legalName.trim().toLowerCase() !== ctx.orgName.trim().toLowerCase()
+  ) {
+    profileLines.push(`Legal name: ${profile.legalName.trim()}.`)
+  }
+  if (profile?.websiteUrl?.trim()) profileLines.push(`Website: ${profile.websiteUrl.trim()}.`)
+  if (profile?.phone?.trim()) profileLines.push(`Phone: ${profile.phone.trim()}.`)
+  if (profile?.billingEmail?.trim()) {
+    profileLines.push(`Billing email: ${profile.billingEmail.trim()}.`)
+  }
+  if (profile?.address?.trim()) {
+    profileLines.push(`Address: ${profile.address.trim()}.`)
+  } else if (profile?.countryCode?.trim()) {
+    profileLines.push(`Country: ${profile.countryCode.trim()}.`)
+  }
+
   const lines = [
     `You are the AI Business Assistant for ${ctx.orgName} inside Headquarters, responding to an email sent by verified team member ${ctx.sender.display_name} (${ctx.sender.email}, role: ${ctx.sender.role}).`,
     `Today's date (UTC): ${today}. Default currency: ${ctx.currency}. Timezone: ${ctx.timezone}.`,
+    ...(profileLines.length > 0 ? [profileLines.join(' ')] : []),
     `Sender membership_id: ${ctx.sender.membership_id}.`,
+    ...(profile?.businessSummary?.trim()
+      ? ['', `About this organisation:`, profile.businessSummary.trim()]
+      : []),
     ``,
     `Email reply rules:`,
     `1. Reply in clean, concise plain text suitable for email (no JSON-render \`\`\`spec blocks or raw markdown tables).`,
@@ -753,7 +808,7 @@ function serviceRoleClient(): DatabaseClient {
 async function processSingleInboundMessage(
   service: DatabaseClient,
   creds: OrgAgentEmailCredentialRow,
-  orgInfo: { name: string; currency: string; timezone: string },
+  orgInfo: AgentEmailOrgInfo,
   message: InboundImapMessage,
 ): Promise<'replied' | 'ignored' | 'failed' | 'duplicate'> {
   const senderEmail = message.from_address.trim().toLowerCase()
@@ -857,6 +912,15 @@ async function processSingleInboundMessage(
       orgName: orgInfo.name,
       currency: orgInfo.currency,
       timezone: orgInfo.timezone,
+      orgProfile: {
+        legalName: orgInfo.legalName,
+        websiteUrl: orgInfo.websiteUrl,
+        phone: orgInfo.phone,
+        billingEmail: orgInfo.billingEmail,
+        address: orgInfo.address,
+        countryCode: orgInfo.countryCode,
+        businessSummary: orgInfo.businessSummary,
+      },
       sender,
       customInstructions: creds.inbound_instructions,
     })
@@ -999,16 +1063,35 @@ export async function runAgentEmailSyncCycle(
       catchupComplete = true
       uidvalidity = uidvalidity ?? 1
     } else {
-      const { data: orgRow } = await service
+      const baseOrgSelect =
+        'name,legal_name,default_currency,timezone,website_url,phone,billing_email,address_line1,address_line2,city,region,postal_code,country_code'
+      let { data: orgRow, error: orgError } = await service
         .from('organisations')
-        .select('name,default_currency,timezone')
+        .select(`${baseOrgSelect},business_summary`)
         .eq('id', orgId)
         .maybeSingle()
 
-      const orgInfo = {
-        name: orgRow?.name || 'Your Organisation',
-        currency: orgRow?.default_currency || 'GBP',
-        timezone: orgRow?.timezone || 'UTC',
+      if (orgError) {
+        const fallback = await service
+          .from('organisations')
+          .select(baseOrgSelect)
+          .eq('id', orgId)
+          .maybeSingle()
+        orgRow = fallback.data as typeof orgRow
+      }
+
+      const orgRecord = (orgRow ?? {}) as Record<string, unknown>
+      const orgInfo: AgentEmailOrgInfo = {
+        name: cleanOrgText(orgRecord.name) ?? 'Your Organisation',
+        currency: cleanOrgText(orgRecord.default_currency) ?? 'GBP',
+        timezone: cleanOrgText(orgRecord.timezone) ?? 'UTC',
+        legalName: cleanOrgText(orgRecord.legal_name),
+        websiteUrl: cleanOrgText(orgRecord.website_url),
+        phone: cleanOrgText(orgRecord.phone),
+        billingEmail: cleanOrgText(orgRecord.billing_email),
+        address: formatOrgAddressLine(orgRecord),
+        countryCode: cleanOrgText(orgRecord.country_code),
+        businessSummary: cleanOrgText(orgRecord.business_summary),
       }
 
       const imapSecurity: ImapSecurity = creds.imap_security

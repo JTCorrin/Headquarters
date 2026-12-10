@@ -5,6 +5,7 @@
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { Input } from '$lib/components/ui/input/index.js';
 	import { Label } from '$lib/components/ui/label/index.js';
+	import { Textarea } from '$lib/components/ui/textarea/index.js';
 	import * as Select from '$lib/components/ui/select/index.js';
 	import { cn } from '$lib/utils.js';
 
@@ -318,6 +319,35 @@
 				/>
 				{#if $errors.postalCode}<p class="text-xs text-destructive">{$errors.postalCode}</p>{/if}
 			</div>
+		</div>
+	</section>
+
+	<section class="space-y-4" data-testid="org-ai-context-section">
+		<div>
+			<h3 class="text-base font-semibold tracking-tight">Business summary (AI context)</h3>
+			<p class="text-sm text-muted-foreground">
+				Shared automatically with the Headquarters AI Assistant and Agent Email alongside your
+				company details.
+			</p>
+		</div>
+		<div class="space-y-2">
+			<Label for="org-config-business-summary">About your business</Label>
+			<Textarea
+				id="org-config-business-summary"
+				name="businessSummary"
+				rows={5}
+				bind:value={$formData.businessSummary}
+				disabled={readonly || busy}
+				aria-invalid={!!$errors.businessSummary}
+				placeholder="What your company does, key services or products, typical clients, tone of voice, office hours, and any standing context the assistant should always know."
+			/>
+			{#if $errors.businessSummary}
+				<p class="text-xs text-destructive">{$errors.businessSummary}</p>
+			{/if}
+			<p class="text-xs text-muted-foreground">
+				Up to 4,000 characters. Company name, website, phone, billing email, and address above are
+				also included automatically.
+			</p>
 		</div>
 	</section>
 

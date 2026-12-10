@@ -23,7 +23,7 @@ const ORG_SUMMARY =
   'id,name,legal_name,slug,logo_path,default_currency,timezone,locale,country_code,theme_default,version,created_at,updated_at,deleted_at'
 
 const ORG_CONFIG =
-  'id,name,legal_name,slug,logo_path,billing_email,phone,website_url,tax_identifier,registration_number,address_line1,address_line2,city,region,postal_code,default_currency,timezone,locale,country_code,theme_default,settings,version,created_at,updated_at,deleted_at'
+  'id,name,legal_name,slug,logo_path,billing_email,phone,website_url,tax_identifier,registration_number,address_line1,address_line2,city,region,postal_code,default_currency,timezone,locale,country_code,theme_default,business_summary,settings,version,created_at,updated_at,deleted_at'
 
 const ORG_BRANDING =
   'id,name,legal_name,slug,logo_path,billing_email,phone,website_url,tax_identifier,registration_number,address_line1,address_line2,city,region,postal_code,country_code,version'
@@ -239,6 +239,7 @@ export function validateOrganisationConfigurationBody(
   locale: string
   country_code: string
   theme_default: Theme
+  business_summary: string | null
   settings: Json
 }> {
   const fields: Record<string, string> = {}
@@ -261,6 +262,7 @@ export function validateOrganisationConfigurationBody(
     'locale',
     'country_code',
     'theme_default',
+    'business_summary',
     'settings',
   ])
   const output: Record<string, unknown> = {}
@@ -369,6 +371,11 @@ export function validateOrganisationConfigurationBody(
     } else {
       output.theme_default = value
     }
+  }
+
+  if ('business_summary' in body) {
+    const parsed = nullableTrimmedString(body.business_summary, 'business_summary', 4000, fields)
+    if (parsed !== undefined && !fields.business_summary) output.business_summary = parsed
   }
 
   if ('settings' in body) {

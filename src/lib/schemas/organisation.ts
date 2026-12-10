@@ -111,7 +111,8 @@ export const organisationConfigSchema = z.object({
 	timezone: ianaTimezone,
 	currency: currencyCode,
 	locale: localeTag,
-	themeDefault: z.enum(themeOptions)
+	themeDefault: z.enum(themeOptions),
+	businessSummary: z.string().max(4000)
 });
 
 export type OrganisationConfigSchema = typeof organisationConfigSchema;
@@ -189,6 +190,7 @@ export interface OrganisationConfigResource {
 	locale: string;
 	country_code: string;
 	theme_default: ThemeOption;
+	business_summary?: string | null;
 }
 
 /** Letterhead branding for money documents (any org member). */

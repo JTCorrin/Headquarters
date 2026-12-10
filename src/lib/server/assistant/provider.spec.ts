@@ -167,7 +167,16 @@ describe('assistant server provider resolution', () => {
 						agent_email_configured: true,
 						agent_email_address: 'assistant@acme.test',
 						current_user_email: 'joe@acme.test',
-						internal_member_emails: ['joe@acme.test', 'sarah@acme.test']
+						internal_member_emails: ['joe@acme.test', 'sarah@acme.test'],
+						org_profile: {
+							legal_name: 'Acme Holdings Ltd',
+							website_url: 'https://acme.test',
+							phone: '+44 20 7946 0000',
+							billing_email: 'accounts@acme.test',
+							address: '12 Harbour Rd, London, E1 6AN, GB',
+							country_code: 'GB',
+							business_summary: 'Boutique data engineering consultancy.'
+						}
 					}
 				}),
 				{ status: 200, headers: { 'content-type': 'application/json' } }
@@ -185,5 +194,14 @@ describe('assistant server provider resolution', () => {
 		expect(transport.agentEmailAddress).toBe('assistant@acme.test');
 		expect(transport.currentUserEmail).toBe('joe@acme.test');
 		expect(transport.internalMemberEmails).toEqual(['joe@acme.test', 'sarah@acme.test']);
+		expect(transport.orgProfile).toEqual({
+			legalName: 'Acme Holdings Ltd',
+			websiteUrl: 'https://acme.test',
+			phone: '+44 20 7946 0000',
+			billingEmail: 'accounts@acme.test',
+			address: '12 Harbour Rd, London, E1 6AN, GB',
+			countryCode: 'GB',
+			businessSummary: 'Boutique data engineering consultancy.'
+		});
 	});
 });

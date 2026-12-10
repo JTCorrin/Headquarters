@@ -50,6 +50,74 @@ function normalizeTitle(raw: unknown): string {
   return trimmed.slice(0, 200)
 }
 
+export interface AssistantOrgProfile {
+  legal_name: string | null
+  website_url: string | null
+  phone: string | null
+  billing_email: string | null
+  address: string | null
+  country_code: string | null
+  business_summary: string | null
+}
+
+function cleanOptionalText(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim() : null
+}
+
+function formatOrgAddress(row: Record<string, unknown>): string | null {
+  const parts = [
+    row.address_line1,
+    row.address_line2,
+    row.city,
+    row.region,
+    row.postal_code,
+    row.country_code,
+  ]
+    .map((value) => cleanOptionalText(value))
+    .filter((value): value is string => value !== null)
+  return parts.length > 0 ? parts.join(', ') : null
+}
+
+async function loadAssistantOrgProfile(
+  db: DatabaseClient,
+  orgId: string,
+): Promise<AssistantOrgProfile | null> {
+  const baseSelect =
+    'legal_name,website_url,phone,billing_email,address_line1,address_line2,city,region,postal_code,country_code'
+  try {
+    let { data, error } = await db
+      .from('organisations')
+      .select(`${baseSelect},business_summary`)
+      .eq('id', orgId)
+      .maybeSingle()
+
+    if (error) {
+      // Degrade cleanly if business_summary migration is still rolling out.
+      const fallback = await db
+        .from('organisations')
+        .select(baseSelect)
+        .eq('id', orgId)
+        .maybeSingle()
+      data = fallback.data as typeof data
+      error = fallback.error
+    }
+
+    if (error || !data || typeof data !== 'object') return null
+    const row = data as Record<string, unknown>
+    return {
+      legal_name: cleanOptionalText(row.legal_name),
+      website_url: cleanOptionalText(row.website_url),
+      phone: cleanOptionalText(row.phone),
+      billing_email: cleanOptionalText(row.billing_email),
+      address: formatOrgAddress(row),
+      country_code: cleanOptionalText(row.country_code),
+      business_summary: cleanOptionalText(row.business_summary),
+    }
+  } catch {
+    return null
+  }
+}
+
 async function loadAssistantEmailContext(
   db: DatabaseClient,
   orgId: string,
@@ -59,6 +127,7 @@ async function loadAssistantEmailContext(
   agent_email_address: string | null
   current_user_email: string | null
   internal_member_emails: string[]
+  org_profile: AssistantOrgProfile | null
 }> {
   let agentEmailConfigured = false
   let agentEmailAddress: string | null = null
@@ -98,11 +167,14 @@ async function loadAssistantEmailContext(
     // Degrade gracefully.
   }
 
+  const orgProfile = await loadAssistantOrgProfile(db, orgId)
+
   return {
     agent_email_configured: agentEmailConfigured,
     agent_email_address: agentEmailAddress,
     current_user_email: currentUserEmail,
     internal_member_emails: internalEmails,
+    org_profile: orgProfile,
   }
 }
 

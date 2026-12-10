@@ -85,7 +85,8 @@
 				timezone: configuration?.timezone ?? 'Europe/London',
 				currency: configuration?.default_currency ?? 'GBP',
 				locale: configuration?.locale ?? 'en-GB',
-				themeDefault: configuration?.theme_default ?? 'system'
+				themeDefault: configuration?.theme_default ?? 'system',
+				businessSummary: configuration?.business_summary ?? ''
 			},
 			zod4(organisationConfigSchema)
 		),

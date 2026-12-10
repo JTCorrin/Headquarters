@@ -9,6 +9,32 @@ import { resolveApiV1Upstream } from '$lib/auth/proxy.js';
 
 export type AssistantAiProvider = 'openai' | 'anthropic' | 'google' | 'openrouter';
 
+export interface AssistantOrgProfile {
+	legalName?: string | null;
+	websiteUrl?: string | null;
+	phone?: string | null;
+	billingEmail?: string | null;
+	address?: string | null;
+	countryCode?: string | null;
+	businessSummary?: string | null;
+}
+
+function parseOrgProfile(raw: unknown): AssistantOrgProfile | undefined {
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+	const rec = raw as Record<string, unknown>;
+	const clean = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+	const profile: AssistantOrgProfile = {
+		legalName: clean(rec.legal_name),
+		websiteUrl: clean(rec.website_url),
+		phone: clean(rec.phone),
+		billingEmail: clean(rec.billing_email),
+		address: clean(rec.address),
+		countryCode: clean(rec.country_code),
+		businessSummary: clean(rec.business_summary)
+	};
+	return Object.values(profile).some((v) => v !== null) ? profile : undefined;
+}
+
 export type ResolvedAiTransport =
 	| {
 			mode: 'direct';
@@ -20,6 +46,7 @@ export type ResolvedAiTransport =
 			agentEmailAddress?: string | null;
 			currentUserEmail?: string | null;
 			internalMemberEmails?: string[];
+			orgProfile?: AssistantOrgProfile;
 	  }
 	| {
 			mode: 'proxy';
@@ -36,6 +63,7 @@ export type ResolvedAiTransport =
 			agentEmailAddress?: string | null;
 			currentUserEmail?: string | null;
 			internalMemberEmails?: string[];
+			orgProfile?: AssistantOrgProfile;
 	  };
 
 const DEFAULT_MODELS: Record<AssistantAiProvider, string> = {
@@ -141,6 +169,7 @@ export async function resolveOrgAiTransport(input: {
 					agent_email_address?: string | null;
 					current_user_email?: string | null;
 					internal_member_emails?: string[];
+					org_profile?: unknown;
 				};
 			};
 			const provider = payload.data?.provider;
@@ -154,6 +183,7 @@ export async function resolveOrgAiTransport(input: {
 						(e): e is string => typeof e === 'string' && e.trim().length > 0
 					)
 				: undefined;
+			const orgProfile = parseOrgProfile(payload.data?.org_profile);
 			if (isSupportedProvider(provider) && apiKey) {
 				return {
 					mode: 'direct',
@@ -170,7 +200,8 @@ export async function resolveOrgAiTransport(input: {
 					...(payload.data?.current_user_email !== undefined
 						? { currentUserEmail: payload.data.current_user_email }
 						: {}),
-					...(internalMemberEmails ? { internalMemberEmails } : {})
+					...(internalMemberEmails ? { internalMemberEmails } : {}),
+					...(orgProfile ? { orgProfile } : {})
 				};
 			}
 		}
@@ -201,6 +232,7 @@ export async function resolveOrgAiTransport(input: {
 				agent_email_address?: string | null;
 				current_user_email?: string | null;
 				internal_member_emails?: string[];
+				org_profile?: unknown;
 			};
 		};
 		const provider = payload.data?.provider;
@@ -213,6 +245,7 @@ export async function resolveOrgAiTransport(input: {
 					(e): e is string => typeof e === 'string' && e.trim().length > 0
 				)
 			: undefined;
+		const orgProfile = parseOrgProfile(payload.data?.org_profile);
 		if (isSupportedProvider(provider)) {
 			return {
 				mode: 'proxy',
@@ -234,7 +267,8 @@ export async function resolveOrgAiTransport(input: {
 				...(payload.data?.current_user_email !== undefined
 					? { currentUserEmail: payload.data.current_user_email }
 					: {}),
-				...(internalMemberEmails ? { internalMemberEmails } : {})
+				...(internalMemberEmails ? { internalMemberEmails } : {}),
+				...(orgProfile ? { orgProfile } : {})
 			};
 		}
 	}

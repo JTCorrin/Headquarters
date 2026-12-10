@@ -83,6 +83,7 @@ export interface ApiOrganisationConfiguration {
 	locale: string;
 	country_code: string;
 	theme_default: ThemeOption;
+	business_summary?: string | null;
 	settings: unknown;
 	version: number;
 	created_at: string;
@@ -109,6 +110,7 @@ export type ApiOrganisationConfigurationPatch = Partial<{
 	locale: string;
 	country_code: string;
 	theme_default: ThemeOption;
+	business_summary?: string | null;
 	settings: unknown;
 }>;
 

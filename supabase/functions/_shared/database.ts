@@ -40,6 +40,7 @@ export type OrganisationRow = {
   locale: string
   country_code: string
   theme_default: 'system' | 'light' | 'dark'
+  business_summary: string | null
   settings: Json
   version: number
   created_at: string

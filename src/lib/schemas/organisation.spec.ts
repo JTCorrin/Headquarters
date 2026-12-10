@@ -192,7 +192,8 @@ describe('organisation schemas', () => {
 			country: 'GB',
 			timezone: 'Europe/London',
 			currency: 'GBP',
-			locale: 'en-GB'
+			locale: 'en-GB',
+			businessSummary: 'Data engineering consultancy based in London.'
 		} as const;
 
 		expect(

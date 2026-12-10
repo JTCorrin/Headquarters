@@ -235,7 +235,8 @@ export function toOrganisationConfigResource(
 		default_currency: config.default_currency,
 		locale: config.locale,
 		country_code: config.country_code,
-		theme_default: config.theme_default
+		theme_default: config.theme_default,
+		business_summary: config.business_summary ?? null
 	};
 }
 
@@ -259,7 +260,8 @@ export function toOrganisationConfigFormData(
 		timezone: config.timezone,
 		currency: config.default_currency,
 		locale: config.locale,
-		themeDefault: config.theme_default
+		themeDefault: config.theme_default,
+		businessSummary: config.business_summary ?? ''
 	};
 }
 
@@ -282,7 +284,8 @@ export function toOrganisationConfigPatch(data: OrganisationConfigData) {
 		timezone: data.timezone,
 		default_currency: data.currency,
 		locale: data.locale,
-		theme_default: data.themeDefault
+		theme_default: data.themeDefault,
+		business_summary: emptyToNull(data.businessSummary)
 	};
 }
 
