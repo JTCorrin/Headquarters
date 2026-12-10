@@ -169,7 +169,8 @@ export function rewriteStorageSignedUrl(
   }
 
   signed.protocol = publicBase.protocol
-  signed.host = publicBase.host
+  signed.hostname = publicBase.hostname
+  signed.port = publicBase.port
   return signed.toString()
 }
 

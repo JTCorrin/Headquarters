@@ -1506,6 +1506,10 @@ Deno.test('rewriteStorageSignedUrl rewrites kong origin to public base', () => {
     rewriteStorageSignedUrl(kong, 'http://10.0.0.136:54321/'),
     'http://10.0.0.136:54321/storage/v1/object/upload/sign/org-documents/org/x/doc.pdf?token=abc',
   )
+  assertEquals(
+    rewriteStorageSignedUrl(kong, 'https://api.example.com'),
+    'https://api.example.com/storage/v1/object/upload/sign/org-documents/org/x/doc.pdf?token=abc',
+  )
 })
 
 Deno.test('rewriteStorageSignedUrl is a no-op when public base unset', () => {
