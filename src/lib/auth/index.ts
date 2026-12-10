@@ -1,4 +1,11 @@
 export {
+	parseAllowSignups,
+	parseAuthMode,
+	readPublicAuthConfig,
+	type AuthMode,
+	type PublicAuthConfig
+} from './config.js';
+export {
 	createAuthSession,
 	getAuthSession,
 	membershipRefreshMode,

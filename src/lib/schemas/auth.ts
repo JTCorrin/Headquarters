@@ -17,4 +17,9 @@ export const authSignUpSchema = authCredentialsSchema.refine(
 	}
 );
 
+export const authMagicLinkSchema = z.object({
+	email: z.email('Enter a valid email').trim().max(320)
+});
+
 export type AuthCredentialsData = z.infer<typeof authCredentialsSchema>;
+export type AuthMagicLinkData = z.infer<typeof authMagicLinkSchema>;

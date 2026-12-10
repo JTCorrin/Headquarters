@@ -1,7 +1,7 @@
 import '@supabase/functions-js/edge-runtime.d.ts'
-import { withSupabase } from '@supabase/server'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '../_shared/database.ts'
+import { verifyUserBearerAuth, withCorsHeaders } from './auth.ts'
 import {
   extractBearerToken,
   handleApiKeys,
@@ -1130,60 +1130,68 @@ async function handleApiKeyRequest(
   )
 }
 
-const userFetch = withSupabase(
-  {
-    auth: 'user',
-    cors: { headers: corsHeaders },
-  },
-  async (req, ctx) => {
-    const requestId = requestIdFrom(req)
-    try {
-      const userId = ctx.userClaims?.id
-      if (!userId) {
-        throw new ApiError(
-          401,
-          'UNAUTHENTICATED',
-          'Authenticated user identity is unavailable',
-        )
-      }
-      const db = ctx.supabase as unknown as SupabaseClient<Database>
-      return await handleUserRequest(req, db, userId, requestId)
-    } catch (error) {
-      if (error instanceof ApiError) return errorResponse(error, requestId)
+async function userFetch(req: Request): Promise<Response> {
+  if (req.method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: corsHeaders })
+  }
+  const verified = await verifyUserBearerAuth(req)
+  if (!verified.ok) {
+    return Response.json(
+      { message: verified.message, code: verified.code },
+      { status: verified.status, headers: corsHeaders },
+    )
+  }
+
+  const requestId = requestIdFrom(req)
+  let response: Response
+  try {
+    response = await handleUserRequest(
+      req,
+      verified.context.db,
+      verified.context.userId,
+      requestId,
+    )
+  } catch (error) {
+    if (error instanceof ApiError) {
+      response = errorResponse(error, requestId)
+    } else {
       console.error('Unhandled API error', {
         request_id: requestId,
         error: error instanceof Error ? error.message : 'Unknown error',
       })
-      return errorResponse(
+      response = errorResponse(
         new ApiError(500, 'INTERNAL_ERROR', 'An unexpected error occurred'),
         requestId,
       )
     }
-  },
-)
+  }
+  return withCorsHeaders(response, corsHeaders)
+}
 
-const apiKeyFetch = withSupabase(
-  {
-    auth: 'none',
-    cors: { headers: corsHeaders },
-  },
-  async (req) => {
-    const requestId = requestIdFrom(req)
-    try {
-      return await handleApiKeyRequest(req, requestId)
-    } catch (error) {
-      if (error instanceof ApiError) return errorResponse(error, requestId)
+async function apiKeyFetch(req: Request): Promise<Response> {
+  if (req.method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: corsHeaders })
+  }
+  const requestId = requestIdFrom(req)
+  let response: Response
+  try {
+    response = await handleApiKeyRequest(req, requestId)
+  } catch (error) {
+    if (error instanceof ApiError) {
+      response = errorResponse(error, requestId)
+    } else {
       console.error('Unhandled API key error', {
         request_id: requestId,
         error: error instanceof Error ? error.message : 'Unknown error',
       })
-      return errorResponse(
+      response = errorResponse(
         new ApiError(500, 'INTERNAL_ERROR', 'An unexpected error occurred'),
         requestId,
       )
     }
-  },
-)
+  }
+  return withCorsHeaders(response, corsHeaders)
+}
 
 export default {
   fetch: (req: Request): Promise<Response> => {

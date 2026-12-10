@@ -23,6 +23,11 @@ export interface AuthSession {
 		options?: { displayName?: string; emailRedirectTo?: string }
 	): Promise<{ error: string | null; requiresEmailConfirmation: boolean }>;
 	signIn(email: string, password: string): Promise<{ error: string | null }>;
+	signInWithMagicLink(
+		email: string,
+		redirectTo: string,
+		options?: { shouldCreateUser?: boolean }
+	): Promise<{ error: string | null }>;
 	signInWithOAuth(
 		provider: Extract<Provider, 'google' | 'azure'>,
 		redirectTo: string
@@ -140,6 +145,19 @@ export function createAuthSession(options: CreateAuthSessionOptions): AuthSessio
 				ready = true;
 			}
 			return { error: error ? authErrorMessage(error, 'Could not sign in') : null };
+		},
+		async signInWithMagicLink(email, redirectTo, magicOptions) {
+			if (!client) return { error: 'Auth is not configured' };
+			const { error } = await client.auth.signInWithOtp({
+				email,
+				options: {
+					emailRedirectTo: redirectTo,
+					shouldCreateUser: magicOptions?.shouldCreateUser ?? true
+				}
+			});
+			return {
+				error: error ? authErrorMessage(error, 'Could not send magic link') : null
+			};
 		},
 		async signInWithOAuth(provider, redirectTo) {
 			if (!client) return { error: 'Auth is not configured' };

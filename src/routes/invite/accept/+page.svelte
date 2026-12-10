@@ -3,10 +3,11 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
+	import { env as publicEnv } from '$env/dynamic/public';
 	import { onMount, untrack } from 'svelte';
 	import { getApiV1Client } from '$lib/api/v1/index.js';
 	import { toOrgMembershipSummary } from '$lib/api/v1/mappers.js';
-	import { getAuthSession } from '$lib/auth/index.js';
+	import { getAuthSession, readPublicAuthConfig } from '$lib/auth/index.js';
 	import { logoutAndRedirect } from '$lib/auth/logout.js';
 	import PageHeader from '$lib/components/crm/page-header.svelte';
 	import { Button } from '$lib/components/ui/button/index.js';
@@ -19,6 +20,8 @@
 	const api = getApiV1Client();
 	const auth = getAuthSession();
 	const orgSession = getOrgSession();
+	const authConfig = $derived(readPublicAuthConfig(publicEnv));
+	const canShowPasswordSignup = $derived(authConfig.allowSignups && authConfig.allowPassword);
 	let accepting = $state(false);
 	let refreshing = $state(false);
 	let refreshError = $state<string | null>(null);
@@ -66,14 +69,17 @@
 	{#if data.needsAuth}
 		<PageHeader
 			title="You're invited"
-			description="Create a Headquarters account with the email that received this invitation, or sign in if you already have one."
+			description={canShowPasswordSignup
+				? 'Create a Headquarters account with the email that received this invitation, or sign in if you already have one.'
+				: 'Sign in with the email address that received this invitation to accept it.'}
 		/>
 		<Card.Root>
 			<Card.Header>
 				<Card.Title>Join with your invited email</Card.Title>
 				<Card.Description>
-					After you sign up or sign in, you'll return here to accept the invitation. Use the exact
-					address the invite was sent to.
+					{canShowPasswordSignup
+						? "After you sign up or sign in, you'll return here to accept the invitation. Use the exact address the invite was sent to."
+						: "After you sign in, you'll return here to accept the invitation. Use the exact address the invite was sent to."}
 				</Card.Description>
 			</Card.Header>
 			<Card.Content class="space-y-4">
@@ -85,16 +91,18 @@
 				{#if data.hasToken}
 					<!-- Dynamic next query is sanitized invite path+token from the server. -->
 					<!-- eslint-disable svelte/no-navigation-without-resolve -->
+					{#if canShowPasswordSignup}
+						<Button
+							class="w-full"
+							href={`${resolve('/signup')}${authNextQuery}`}
+							data-testid="invite-goto-signup"
+						>
+							Create account
+						</Button>
+					{/if}
 					<Button
 						class="w-full"
-						href={`${resolve('/signup')}${authNextQuery}`}
-						data-testid="invite-goto-signup"
-					>
-						Create account
-					</Button>
-					<Button
-						class="w-full"
-						variant="outline"
+						variant={canShowPasswordSignup ? 'outline' : 'default'}
 						href={`${resolve('/login')}${authNextQuery}`}
 						data-testid="invite-goto-login"
 					>

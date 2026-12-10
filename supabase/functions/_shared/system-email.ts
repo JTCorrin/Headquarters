@@ -12,6 +12,8 @@ export type SystemInvitationEmail = {
   role: string
   token: string
   expiresAt: string
+  /** Optional one-click auth callback URL (e.g. magic/invite link) that redirects to `/invite/accept`. */
+  actionUrl?: string
 }
 
 export type MailboxSmtpSender = {
@@ -64,9 +66,10 @@ export function invitationEmailContent(
   bodyHtml: string
   acceptUrl: string
 } {
-  const acceptUrl = `${appBaseUrl.replace(/\/+$/, '')}/invite/accept?token=${
+  const fallbackAcceptUrl = `${appBaseUrl.replace(/\/+$/, '')}/invite/accept?token=${
     encodeURIComponent(input.token)
   }`
+  const acceptUrl = input.actionUrl?.trim() || fallbackAcceptUrl
   const subject = `You're invited to ${input.organisationName}`
   const expiry = new Date(input.expiresAt).toUTCString()
   const roleLabel = formatInvitationRole(input.role)

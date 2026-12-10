@@ -10,6 +10,7 @@ function mockClient() {
 		}),
 		signUp: vi.fn().mockResolvedValue({ data: { session: null }, error: null }),
 		signInWithPassword: vi.fn().mockResolvedValue({ data: { session: null }, error: null }),
+		signInWithOtp: vi.fn().mockResolvedValue({ data: { session: null, user: null }, error: null }),
 		signInWithOAuth: vi.fn().mockResolvedValue({ error: null }),
 		signInWithSSO: vi.fn().mockResolvedValue({ error: null }),
 		resetPasswordForEmail: vi.fn().mockResolvedValue({ error: null }),
@@ -128,6 +129,24 @@ describe('auth session', () => {
 		expect(auth.signInWithSSO).toHaveBeenCalledWith({
 			domain: 'example.com',
 			options: { redirectTo: 'https://crm.example/auth/callback' }
+		});
+	});
+
+	it('sends magic links with shouldCreateUser forwarded to signInWithOtp', async () => {
+		const { auth, client } = mockClient();
+		const session = createAuthSession({ client, initialSession: null });
+
+		await expect(
+			session.signInWithMagicLink('person@example.test', 'https://crm.example/auth/callback', {
+				shouldCreateUser: false
+			})
+		).resolves.toEqual({ error: null });
+		expect(auth.signInWithOtp).toHaveBeenCalledWith({
+			email: 'person@example.test',
+			options: {
+				emailRedirectTo: 'https://crm.example/auth/callback',
+				shouldCreateUser: false
+			}
 		});
 	});
 

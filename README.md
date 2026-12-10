@@ -51,14 +51,16 @@ You only need a small, clear set of variables — put each group on the service 
 
 #### 1. Headquarters App (`Dockerfile`)
 
-| Variable                    | Required           | Example                                      | Purpose                                                    |
-| --------------------------- | ------------------ | -------------------------------------------- | ---------------------------------------------------------- |
-| `ORIGIN`                    | **Yes**            | `https://hq.example.com`                     | Public URL of Headquarters (CSRF check, no trailing slash) |
-| `PUBLIC_SUPABASE_URL`       | **Yes**            | `https://api.example.com`                    | Browser-reachable Supabase Kong URL                        |
-| `PUBLIC_SUPABASE_ANON_KEY`  | **Yes**            | `eyJhbGci...`                                | Supabase anon/publishable key (never the service-role key) |
-| `ASSISTANT_INTERNAL_SECRET` | **Yes** _(for AI)_ | `openssl rand -hex 32`                       | Shared secret with `api-v1` to load org AI keys from Vault |
-| `DATABASE_URL`              | **Pre-deploy**     | `postgresql://postgres:...@db:5432/postgres` | Direct Postgres URI used only by `./scripts/pre-deploy.sh` |
-| `API_V1_UPSTREAM`           | Optional           | `http://kong:8000/functions/v1/api-v1`       | Private-network Kong URL for faster server-side proxying   |
+| Variable                    | Required           | Example                                                      | Purpose                                                                                                           |
+| --------------------------- | ------------------ | ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| `ORIGIN`                    | **Yes**            | `https://hq.example.com`                                     | Public URL of Headquarters (CSRF check, no trailing slash)                                                        |
+| `PUBLIC_SUPABASE_URL`       | **Yes**            | `https://api.example.com`                                    | Browser-reachable Supabase Kong URL                                                                               |
+| `PUBLIC_SUPABASE_ANON_KEY`  | **Yes**            | `eyJhbGci...`                                                | Supabase anon/publishable key (never the service-role key)                                                        |
+| `ASSISTANT_INTERNAL_SECRET` | **Yes** _(for AI)_ | `openssl rand -hex 32`                                       | Shared secret with `api-v1` to load org AI keys from Vault                                                        |
+| `DATABASE_URL`              | **Pre-deploy**     | `postgresql://postgres:...@db:5432/postgres?sslmode=disable` | Direct Postgres URI used only by `./scripts/pre-deploy.sh` (`?sslmode=disable` for private non-TLS Docker DBs)    |
+| `API_V1_UPSTREAM`           | Optional           | `http://kong:8000/functions/v1/api-v1`                       | Private-network Kong URL for faster server-side proxying                                                          |
+| `PUBLIC_ALLOW_SIGNUPS`      | Optional           | `false` _(default: `true`)_                                  | Hide public sign-up UI once bootstrapped (pair with `GOTRUE_DISABLE_SIGNUP=true` on Auth; org invites still work) |
+| `PUBLIC_AUTH_MODE`          | Optional           | `magic_link` _(default: `both`)_                             | Login mode: `both`, `magic_link` (passwordless, needs Auth SMTP), or `password`                                   |
 
 #### 2. Supabase Edge Functions (`functions.Dockerfile` / Supabase Secrets)
 
@@ -74,10 +76,11 @@ _(In addition to `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`, which Supabase 
 
 #### 3. Supabase Auth (`auth` / GoTrue)
 
-| Variable                   | Example                                | Purpose                                                 |
-| -------------------------- | -------------------------------------- | ------------------------------------------------------- |
-| `SITE_URL`                 | `https://hq.example.com`               | Public URL of the Headquarters app (NOT Studio or Kong) |
-| `ADDITIONAL_REDIRECT_URLS` | `https://hq.example.com/auth/callback` | Allowed OAuth / email-link callback URL                 |
+| Variable                   | Example                                | Purpose                                                                                 |
+| -------------------------- | -------------------------------------- | --------------------------------------------------------------------------------------- |
+| `SITE_URL`                 | `https://hq.example.com`               | Public URL of the Headquarters app (NOT Studio or Kong)                                 |
+| `ADDITIONAL_REDIRECT_URLS` | `https://hq.example.com/auth/callback` | Allowed OAuth / magic-link / email callback URL                                         |
+| `GOTRUE_DISABLE_SIGNUP`    | `true` _(optional, after setup)_       | Blocks public sign-ups at GoTrue (pair with `PUBLIC_ALLOW_SIGNUPS=false`; invites work) |
 
 > [!TIP]
 > Keep **Supabase Studio** private (behind VPN, Tailscale, LAN, or basic auth). Headquarters never connects to Studio.

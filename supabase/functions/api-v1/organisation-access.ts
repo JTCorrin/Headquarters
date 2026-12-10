@@ -167,6 +167,52 @@ function randomInvitationToken(): string {
   return `crm_inv_${[...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('')}`
 }
 
+/**
+ * Provision the invitee in Supabase Auth (even when `GOTRUE_DISABLE_SIGNUP=true`)
+ * and build a same-origin `/auth/callback` one-click link that signs them in and
+ * lands on `/invite/accept?token=...`. Falls back to the plain accept URL if
+ * `auth.admin.generateLink` is unavailable.
+ */
+export async function buildInvitationActionUrl(
+  service: DatabaseClient,
+  email: string,
+  appBaseUrl: string,
+  token: string,
+  requestId: string,
+): Promise<string> {
+  const base = appBaseUrl.replace(/\/+$/, '')
+  const nextPath = `/invite/accept?token=${encodeURIComponent(token)}`
+  const fallbackUrl = `${base}${nextPath}`
+  const redirectTo = `${base}/auth/callback?next=${encodeURIComponent(nextPath)}`
+
+  const tryLink = async (type: 'invite' | 'magiclink'): Promise<string | null> => {
+    const { data, error } = await service.auth.admin.generateLink({
+      type,
+      email,
+      options: { redirectTo },
+    })
+    if (error) return null
+    const hashedToken = data?.properties?.hashed_token?.trim()
+    if (!hashedToken) return null
+    return `${base}/auth/callback?token_hash=${encodeURIComponent(hashedToken)}&type=${type}&next=${
+      encodeURIComponent(nextPath)
+    }`
+  }
+
+  try {
+    const inviteUrl = await tryLink('invite')
+    if (inviteUrl) return inviteUrl
+    const magicUrl = await tryLink('magiclink')
+    if (magicUrl) return magicUrl
+  } catch (error) {
+    console.warn('Could not generate invitation magic link; falling back to accept URL', {
+      request_id: requestId,
+      error: error instanceof Error ? error.message : 'unknown',
+    })
+  }
+  return fallbackUrl
+}
+
 function invitationInput(body: Record<string, unknown>): {
   email: string
   role: InvitationRole
@@ -242,13 +288,20 @@ async function createInvitation(
   })
   if (error) throw databaseError(error, requestId)
 
-  const [{ data: organisation }, { data: profile }] = await Promise.all([
+  const [{ data: organisation }, { data: profile }, actionUrl] = await Promise.all([
     db.from('organisations').select('name').eq('id', orgId).single(),
     db.from('profiles').select('display_name').eq(
       'id',
       (data as { invited_by: string }).invited_by,
     )
       .single(),
+    buildInvitationActionUrl(
+      serviceRoleClient(),
+      input.email,
+      appBaseUrl,
+      token,
+      requestId,
+    ),
   ])
   try {
     await sendMailboxInvitationEmail(
@@ -259,6 +312,7 @@ async function createInvitation(
         role: input.role,
         token,
         expiresAt: input.expires_at,
+        actionUrl,
       },
       mailbox,
       appBaseUrl,
