@@ -103,6 +103,7 @@
 	const invoiceForm = superForm(
 		defaults(
 			{
+				number: '',
 				clientId: '00000000-0000-4000-8000-000000000000',
 				clientName: '',
 				currency: 'GBP' as const,
@@ -188,6 +189,7 @@
 
 	function fingerprintFrom(form: InvoiceFormData, rowLines: LineItemRow[]) {
 		return JSON.stringify({
+			number: form.number ?? '',
 			clientId: form.clientId,
 			recipients: form.recipients,
 			currency: form.currency,
@@ -426,12 +428,21 @@
 
 	async function onSaveInvoice(): Promise<boolean> {
 		if (!invoice || invoice.status !== 'draft') return false;
+		const formValues = get(invoiceForm.form);
+		if (!formValues.number?.trim()) {
+			viewState = {
+				kind: 'validation',
+				message: 'Invoice number is required.',
+				fields: { number: 'Invoice number is required' }
+			};
+			return false;
+		}
 		const epoch = captureEpoch();
 		try {
 			const updated = await api.invoices.update(
 				invoice.id,
 				{
-					...toInvoiceUpdateBody(get(invoiceForm.form)),
+					...toInvoiceUpdateBody(formValues),
 					lines: lineItemRowsToInvoiceLineInputs(lines)
 				},
 				invoice.version

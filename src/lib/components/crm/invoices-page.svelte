@@ -63,14 +63,13 @@
 	}
 
 	function dueInDays(days: number): string {
-		const d = new Date();
-		d.setUTCDate(d.getUTCDate() + days);
-		return d.toISOString().slice(0, 10);
+		return new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
 	}
 
 	const invoiceForm = superForm(
 		defaults(
 			{
+				number: '',
 				clientId: '00000000-0000-4000-8000-000000000000',
 				clientName: '',
 				currency: 'GBP' as const,
@@ -137,6 +136,7 @@
 	function resetCreateForm() {
 		const firstClient = clientOptions[0];
 		invoiceForm.form.set({
+			number: '',
 			clientId: firstClient?.id ?? '00000000-0000-4000-8000-000000000000',
 			clientName: firstClient?.name ?? '',
 			currency: 'GBP',

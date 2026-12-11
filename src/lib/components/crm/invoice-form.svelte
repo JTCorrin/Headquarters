@@ -145,6 +145,29 @@
 		</div>
 	{/if}
 
+	<div class="space-y-2">
+		<Label for="invoice-number">Invoice number</Label>
+		<Input
+			id="invoice-number"
+			name="number"
+			bind:value={$formData.number}
+			placeholder={showQuotePrefill ? 'Auto-generated if left blank' : 'e.g. INV-0001'}
+			disabled={readonly || lockFromQuotePrefill}
+			aria-invalid={!!$errors.number}
+			data-testid="invoice-number"
+		/>
+		{#if $errors.number}<p class="text-xs text-destructive">{$errors.number}</p>{/if}
+		{#if showQuotePrefill && !lockFromQuotePrefill}
+			<p class="text-xs text-muted-foreground">
+				Leave blank to auto-allocate the next invoice number.
+			</p>
+		{:else if !readonly && !lockFromQuotePrefill}
+			<p class="text-xs text-muted-foreground">
+				Editable while in draft — locks once the invoice is sent.
+			</p>
+		{/if}
+	</div>
+
 	{#if useClientSelect}
 		<div class="space-y-2">
 			<Label for="invoice-client">Client</Label>

@@ -33,6 +33,7 @@ const INVOICE_SELECT =
   'id,org_id,created_at,updated_at,created_by,updated_by,deleted_at,version,number,client_id,contact_id,quote_id,owner_membership_id,source,recurring_run_id,billing_period_start,billing_period_end,status,currency,issue_on,due_on,purchase_order_number,subtotal_cents,discount_cents,tax_cents,total_cents,paid_cents,balance_due_cents,party_snapshot,payment_terms,notes,internal_notes,sent_at,viewed_at,paid_at,voided_at,void_reason'
 
 const HEADER_WRITABLE = new Set([
+  'number',
   'client_id',
   'contact_id',
   'owner_membership_id',
@@ -47,9 +48,6 @@ const HEADER_WRITABLE = new Set([
   'lines',
   'recipients',
 ])
-
-/** Allowed on create only — document number is immutable after insert. */
-const CREATE_ONLY_WRITABLE = new Set(['number'])
 
 const LINE_WRITABLE = new Set([
   'product_id',
@@ -309,11 +307,10 @@ export function validateInvoiceBody(
 
   for (const key of Object.keys(body)) {
     if (HEADER_WRITABLE.has(key)) continue
-    if (!partial && CREATE_ONLY_WRITABLE.has(key)) continue
     fields[key] = 'Field is not writable'
   }
 
-  if (!partial && 'number' in body) {
+  if ('number' in body) {
     const value = body.number
     if (typeof value !== 'string' || value.trim().length < 1 || value.trim().length > 64) {
       fields.number = 'Must be a string between 1 and 64 characters'
@@ -535,6 +532,12 @@ function databaseError(error: DatabaseError, requestId: string): ApiError {
   const idempotencyError = idempotencyConflictError(error)
   if (idempotencyError) return idempotencyError
   if (error.code === '23505') {
+    const msg = error.message?.toLowerCase() ?? ''
+    if (msg.includes('invoices_org_number_uidx') || msg.includes('(org_id, number)')) {
+      return new ApiError(409, 'CONFLICT', 'An invoice with this number already exists', {
+        number: 'This invoice number is already in use',
+      })
+    }
     return new ApiError(409, 'CONFLICT', 'The invoice conflicts with an existing record')
   }
   if (error.code === '22023') {

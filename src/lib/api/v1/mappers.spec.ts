@@ -462,8 +462,10 @@ describe('api mappers', () => {
 			lines: []
 		});
 		expect(toInvoiceFormData({ ...sampleInvoice, discount_cents: 1250 }).discount).toBe('12.5');
+		expect(toInvoiceFormData(sampleInvoice).number).toBe(sampleInvoice.number);
 		expect(
-			toInvoiceUpdateBody({
+			toInvoiceCreateBody({
+				number: ' INV-9001 ',
 				clientId: sampleInvoice.client_id,
 				clientName: 'Northwind',
 				recipients: [],
@@ -474,8 +476,26 @@ describe('api mappers', () => {
 				discount: '',
 				status: 'draft',
 				quoteId: ''
-			}).discount_cents
-		).toBe(0);
+			}).number
+		).toBe('INV-9001');
+		expect(
+			toInvoiceUpdateBody({
+				number: ' INV-0042 ',
+				clientId: sampleInvoice.client_id,
+				clientName: 'Northwind',
+				recipients: [],
+				currency: 'GBP',
+				issueOn: '2026-03-01',
+				dueOn: '2026-04-01',
+				purchaseOrderNumber: '',
+				discount: '',
+				status: 'draft',
+				quoteId: ''
+			})
+		).toMatchObject({
+			number: 'INV-0042',
+			discount_cents: 0
+		});
 		const contactA = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 		const contactB = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 		expect(

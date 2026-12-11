@@ -17,6 +17,7 @@
 
 	const data = defaults(
 		{
+			number: 'INV-1042',
 			clientId: 'cccccccc-cccc-4ddd-8eee-ffffffffffff',
 			clientName: 'Northwind',
 			recipients: [],

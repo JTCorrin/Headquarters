@@ -520,6 +520,8 @@ export interface ApiInvoiceFreeTextLineInput {
 export type ApiInvoiceLineInput = ApiInvoiceProductLineInput | ApiInvoiceFreeTextLineInput;
 
 interface ApiInvoiceWritableFields {
+	/** Optional custom number on create (auto-allocated if omitted); editable while in draft. */
+	number?: string;
 	currency?: string;
 	contact_id?: string | null;
 	recipients?: ApiDocumentRecipientInput[];
@@ -536,8 +538,6 @@ interface ApiInvoiceWritableFields {
 export type ApiInvoiceCreateBody = ApiInvoiceWritableFields & {
 	client_id: string;
 	lines: ApiInvoiceLineInput[];
-	/** Optional document number on create (migration); otherwise auto-allocated. */
-	number?: string;
 };
 
 export type ApiInvoiceUpdateBody = ApiInvoiceWritableFields & {

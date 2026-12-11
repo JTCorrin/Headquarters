@@ -943,12 +943,13 @@ const TOOLS: ToolDef[] = [
   {
     name: 'update_invoice',
     description:
-      'Update a draft invoice (same validation as PATCH /api/v1/invoices/{id}). Requires version for If-Match. Drafts only. Line tax: omit tax_rate_percent to inherit product tax then org default; send 0 for zero-rated.',
+      'Update a draft invoice (same validation as PATCH /api/v1/invoices/{id}). Requires version for If-Match. Drafts only (including updating invoice number while in draft). Line tax: omit tax_rate_percent to inherit product tax then org default; send 0 for zero-rated.',
     inputSchema: {
       type: 'object',
       properties: {
         id: { type: 'string', format: 'uuid' },
         version: { type: 'integer', minimum: 1 },
+        number: { type: 'string', minLength: 1, maxLength: 64 },
         client_id: { type: 'string', format: 'uuid' },
         contact_id: { type: ['string', 'null'], format: 'uuid' },
         owner_membership_id: { type: ['string', 'null'], format: 'uuid' },

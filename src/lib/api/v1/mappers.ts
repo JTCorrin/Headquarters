@@ -747,6 +747,7 @@ export function toInvoiceFormData(
 			? invoice.status
 			: 'draft';
 	return {
+		number: invoice.number ?? '',
 		clientId: invoice.client_id,
 		clientName: partyNameFromSnapshot(invoice.party_snapshot) || clientNameFallback,
 		currency,
@@ -761,7 +762,9 @@ export function toInvoiceFormData(
 }
 
 export function toInvoiceCreateBody(data: InvoiceFormData): ApiInvoiceCreateBody {
+	const number = data.number?.trim();
 	return {
+		...(number ? { number } : {}),
 		client_id: data.clientId,
 		currency: data.currency,
 		issue_on: data.issueOn,
@@ -774,7 +777,9 @@ export function toInvoiceCreateBody(data: InvoiceFormData): ApiInvoiceCreateBody
 }
 
 export function toInvoiceUpdateBody(data: InvoiceFormData): ApiInvoiceUpdateBody {
+	const number = data.number?.trim();
 	return {
+		...(number ? { number } : {}),
 		client_id: data.clientId,
 		currency: data.currency,
 		issue_on: data.issueOn,

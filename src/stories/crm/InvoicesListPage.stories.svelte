@@ -93,6 +93,7 @@
 
 	const data = defaults(
 		{
+			number: '',
 			clientId: 'cccccccc-cccc-4ddd-8eee-ffffffffffff',
 			clientName: '',
 			recipients: [],

@@ -6,6 +6,13 @@ import {
 import { isValidAmountString } from '$lib/money.js';
 
 export const invoiceFormSchema = z.object({
+	/** Optional on create (auto-allocated when blank); editable while invoice is in draft. */
+	number: z
+		.string()
+		.trim()
+		.max(64, 'Invoice number must be at most 64 characters')
+		.optional()
+		.or(z.literal('')),
 	clientId: z.uuid('Select a client'),
 	clientName: z.string().max(160).optional().or(z.literal('')),
 	currency: z.enum(['GBP', 'USD', 'EUR']),

@@ -636,4 +636,54 @@ describe('InvoicePage detail flows', () => {
 			.toBeInTheDocument();
 		prompt.mockRestore();
 	});
+
+	it('updates draft invoice number via PATCH and updates heading', async () => {
+		let patchBody: unknown = null;
+		const fetchMock = pageFetch({
+			[`GET /api/v1/invoices/${INVOICE_ID}`]: async () => ({
+				body: { data: sampleInvoice() }
+			}),
+			'GET /api/v1/clients': async () => ({
+				body: { data: [sampleClient()], meta: { next_cursor: null } }
+			}),
+			'GET /api/v1/contacts': async () => ({
+				body: { data: [], meta: { next_cursor: null } }
+			}),
+			'GET /api/v1/products': async () => ({
+				body: { data: [], meta: { next_cursor: null } }
+			}),
+			'GET /api/v1/tax-rates': async () => ({
+				body: { data: [] }
+			}),
+			'GET /api/v1/payments': async () => ({
+				body: { data: [], meta: { next_cursor: null } }
+			}),
+			[`PATCH /api/v1/invoices/${INVOICE_ID}`]: async (request) => {
+				patchBody = await request.json();
+				return {
+					body: {
+						data: sampleInvoice({
+							version: 2,
+							number: 'INV-2026-099'
+						})
+					}
+				};
+			}
+		});
+
+		const session = sessionForOrg();
+		const api = createApiV1Client({ fetch: fetchMock, getOrgId: () => session.selectedOrgId });
+		render(InvoicePage, { api, session, invoiceId: INVOICE_ID });
+
+		await expect.element(page.getByRole('heading', { name: 'INV-0001' })).toBeInTheDocument();
+		await page.getByTestId('invoice-number').fill('INV-2026-099');
+		await page.getByRole('button', { name: 'Save details' }).click();
+
+		await expect
+			.poll(() => patchBody)
+			.toMatchObject({
+				number: 'INV-2026-099'
+			});
+		await expect.element(page.getByRole('heading', { name: 'INV-2026-099' })).toBeInTheDocument();
+	});
 });

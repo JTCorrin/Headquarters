@@ -189,7 +189,7 @@
 			partyLabel: 'Bill to',
 			partyName: formData.current.clientName,
 			attentionLine,
-			documentNumber: title.split('·')[0]?.trim() || 'Invoice',
+			documentNumber: formData.current.number?.trim() || title.split('·')[0]?.trim() || 'Invoice',
 			currency: formData.current.currency,
 			status: status || formData.current.status,
 			dueOn: formData.current.dueOn,
@@ -212,7 +212,7 @@
 			orgName,
 			partyLabel: 'Bill to',
 			partyName: formData.current.clientName,
-			documentNumber: title.split('·')[0]?.trim() || 'invoice',
+			documentNumber: formData.current.number?.trim() || title.split('·')[0]?.trim() || 'invoice',
 			currency: formData.current.currency,
 			status,
 			lines
