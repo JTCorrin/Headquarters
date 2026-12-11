@@ -18,6 +18,7 @@ describe('calendar-connection helpers', () => {
 
 	it('labels linked meetings for calendar chips', () => {
 		expect(meetingCalendarLinkLabel('google')).toBe('Google');
+		expect(meetingCalendarLinkLabel('microsoft')).toBe('Microsoft');
 		expect(meetingCalendarLinkLabel('caldav')).toBe('CalDAV');
 		expect(meetingCalendarLinkLabel(null)).toBeNull();
 	});
@@ -47,11 +48,24 @@ describe('calendar-connection helpers', () => {
 				last_checked_at: null
 			})
 		).toBe('CalDAV connected');
+		expect(
+			calendarConnectionLabel({
+				provider: 'microsoft',
+				credentials_configured: true,
+				status: 'connected',
+				account_label: null,
+				caldav_url: null,
+				calendar_id: 'primary',
+				last_error_code: null,
+				last_checked_at: null
+			})
+		).toBe('Microsoft 365 Calendar connected');
 	});
 
-	it('names CalDAV provider for display', () => {
+	it('names calendar providers for display', () => {
 		expect(calendarProviderDisplayName('caldav')).toBe('CalDAV');
 		expect(calendarProviderDisplayName('google')).toBe('Google');
+		expect(calendarProviderDisplayName('microsoft')).toBe('Microsoft');
 	});
 
 	it('builds empty and resource-backed CalDAV form data without password echo', () => {

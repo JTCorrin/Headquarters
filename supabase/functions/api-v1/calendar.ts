@@ -14,6 +14,12 @@ import {
   isCalendarSyncStubMode,
   serializeTokenBlob,
 } from '../_shared/google-calendar.ts'
+import {
+  buildMicrosoftCalendarAuthUrl,
+  exchangeMicrosoftCalendarAuthCode,
+  MICROSOFT_CALENDAR_OAUTH_STATE_PREFIX,
+  resolveMicrosoftCalendarOAuthConfig,
+} from '../_shared/microsoft-calendar.ts'
 import { assertSafeOutboundHost } from '../_shared/imap-inbound.ts'
 import { ApiError, jsonBody, jsonResponse } from './http.ts'
 
@@ -208,8 +214,18 @@ function parseProviderQuery(url: URL, fallback: string | null): string | null {
   const raw = url.searchParams.get('provider')
   if (raw == null || raw.trim() === '') return fallback
   const provider = raw.trim().toLowerCase()
-  if (provider !== 'google' && provider !== 'caldav') {
-    throw new ApiError(400, 'VALIDATION_ERROR', 'provider must be google or caldav')
+  if (provider !== 'google' && provider !== 'microsoft' && provider !== 'caldav') {
+    throw new ApiError(400, 'VALIDATION_ERROR', 'provider must be google, microsoft, or caldav')
+  }
+  return provider
+}
+
+function parseOAuthProviderQuery(url: URL): 'google' | 'microsoft' {
+  const raw = url.searchParams.get('provider')
+  if (raw == null || raw.trim() === '') return 'google'
+  const provider = raw.trim().toLowerCase()
+  if (provider !== 'google' && provider !== 'microsoft') {
+    throw new ApiError(400, 'VALIDATION_ERROR', 'provider must be google or microsoft')
   }
   return provider
 }
@@ -526,7 +542,11 @@ async function oauthStart(
   requestId: string,
   req: Request,
 ): Promise<Response> {
-  const state = randomState()
+  const reqUrl = new URL(req.url)
+  const provider = parseOAuthProviderQuery(reqUrl)
+  const state = provider === 'microsoft'
+    ? `${MICROSOFT_CALENDAR_OAUTH_STATE_PREFIX}${randomState()}`
+    : randomState()
   const { error } = await db.rpc('create_calendar_oauth_state', {
     p_org_id: orgId,
     p_state: state,
@@ -535,18 +555,31 @@ async function oauthStart(
   if (error) throw databaseError(error, requestId)
 
   if (isCalendarSyncStubMode()) {
-    const url = new URL(req.url)
-    // Point stub redirect at our callback so curl can complete without Google.
+    // Point stub redirect at our callback so curl can complete without external OAuth.
     const callback = new URL(
-      `${url.origin}${url.pathname.replace(/\/oauth\/start$/, '/oauth/callback')}`,
+      `${reqUrl.origin}${reqUrl.pathname.replace(/\/oauth\/start$/, '/oauth/callback')}`,
     )
-    // Prefer configured redirect when present (matches live Google app).
-    const configured = Deno.env.get('GOOGLE_CALENDAR_REDIRECT_URI')?.trim()
+    const configured = provider === 'microsoft'
+      ? resolveMicrosoftCalendarOAuthConfig().redirectUri
+      : Deno.env.get('GOOGLE_CALENDAR_REDIRECT_URI')?.trim()
     const redirectBase = configured && configured.length > 0 ? configured : callback.toString()
     const stubUrl = new URL(redirectBase)
     stubUrl.searchParams.set('code', 'stub')
     stubUrl.searchParams.set('state', state)
     return jsonResponse({ data: { url: stubUrl.toString(), state } }, 200, requestId)
+  }
+
+  if (provider === 'microsoft') {
+    const { clientId, redirectUri, tenantId } = resolveMicrosoftCalendarOAuthConfig()
+    if (!clientId || !redirectUri) {
+      throw new ApiError(
+        503,
+        'INTERNAL_ERROR',
+        'Microsoft 365 Calendar OAuth is not configured on this environment',
+      )
+    }
+    const url = buildMicrosoftCalendarAuthUrl({ clientId, redirectUri, state, tenantId })
+    return jsonResponse({ data: { url, state } }, 200, requestId)
   }
 
   const clientId = Deno.env.get('GOOGLE_CALENDAR_CLIENT_ID')?.trim()
@@ -571,16 +604,23 @@ async function oauthCallback(
   const url = new URL(req.url)
   let code: string | null = url.searchParams.get('code')
   let state: string | null = url.searchParams.get('state')
+  let providerParam: string | null = url.searchParams.get('provider')
   if (req.method === 'POST') {
     try {
       const body = await req.json() as Record<string, unknown>
       if (typeof body.code === 'string') code = body.code
       if (typeof body.state === 'string') state = body.state
+      if (typeof body.provider === 'string') providerParam = body.provider
     } catch {
       // keep query params
     }
   }
   const params = validateOAuthCallbackParams({ code, state })
+  const provider: 'google' | 'microsoft' =
+    params.state.startsWith(MICROSOFT_CALENDAR_OAUTH_STATE_PREFIX) ||
+      providerParam?.trim().toLowerCase() === 'microsoft'
+      ? 'microsoft'
+      : 'google'
 
   const { error: consumeError } = await db.rpc('consume_calendar_oauth_state', {
     p_org_id: orgId,
@@ -596,7 +636,21 @@ async function oauthCallback(
       refresh_token: 'stub-refresh',
       access_token: 'stub-access',
     })
-    accountEmail = 'calendar-stub@example.test'
+    accountEmail = provider === 'microsoft'
+      ? 'microsoft-calendar-stub@example.test'
+      : 'calendar-stub@example.test'
+  } else if (provider === 'microsoft') {
+    try {
+      const exchanged = await exchangeMicrosoftCalendarAuthCode(params.code)
+      tokenBlob = serializeTokenBlob(exchanged)
+      accountEmail = exchanged.account_email ?? null
+    } catch (err) {
+      console.error('Microsoft Calendar OAuth exchange failed', {
+        request_id: requestId,
+        message: err instanceof Error ? err.message : 'unknown',
+      })
+      throw new ApiError(502, 'INTERNAL_ERROR', 'Microsoft 365 Calendar OAuth token exchange failed')
+    }
   } else {
     try {
       const exchanged = await exchangeGoogleAuthCode(params.code)
@@ -617,6 +671,7 @@ async function oauthCallback(
     p_account_email: accountEmail,
     p_external_account_id: accountEmail,
     p_calendar_id: 'primary',
+    p_provider: provider,
   })
   if (error) throw databaseError(error, requestId)
   assertNoSecretEcho(data)

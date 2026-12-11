@@ -1649,9 +1649,9 @@ export interface ApiNotificationMarkReadBody {
 
 /**
  * Personal calendar connection for the current membership — secrets never returned.
- * Google: OAuth start/callback. CalDAV: mailbox-shaped PUT + optional POST …/test.
+ * Google & Microsoft 365: OAuth start/callback. CalDAV: mailbox-shaped PUT + optional POST …/test.
  */
-export type ApiCalendarProvider = 'google' | 'caldav';
+export type ApiCalendarProvider = 'google' | 'microsoft' | 'caldav';
 
 export type ApiCalendarConnectionStatus =
 	'disconnected' | 'pending' | 'active' | 'disabled' | 'error' | string;

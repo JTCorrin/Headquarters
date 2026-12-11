@@ -34,10 +34,12 @@
 		mailboxForm: SuperForm<MailboxFormData>;
 		mailboxAccount?: MailboxAccountResource | null;
 		googleConnection?: CalendarConnectionResource | null;
+		microsoftConnection?: CalendarConnectionResource | null;
 		caldavConnection?: CalendarConnectionResource | null;
 		/** Active push connection (XOR) — drives banner copy. */
 		activeCalendarConnection?: CalendarConnectionResource | null;
 		calendarConnectError?: string | null;
+		microsoftConnectError?: string | null;
 		caldavConnectError?: string | null;
 		caldavForm: SuperForm<CaldavFormData>;
 		viewState?: ResourceViewState;
@@ -60,6 +62,8 @@
 		mailboxOAuthError?: string | null;
 		onConnectCalendar?: () => boolean | void | Promise<boolean | void>;
 		onDisconnectCalendar?: () => boolean | void | Promise<boolean | void>;
+		onConnectMicrosoftCalendar?: () => boolean | void | Promise<boolean | void>;
+		onDisconnectMicrosoftCalendar?: () => boolean | void | Promise<boolean | void>;
 		onSaveCaldav?: () => boolean | void | Promise<boolean | void>;
 		onTestCaldav?: () =>
 			CaldavTestFeedback | false | void | Promise<CaldavTestFeedback | false | void>;
@@ -81,9 +85,11 @@
 		mailboxForm,
 		mailboxAccount = null,
 		googleConnection = null,
+		microsoftConnection = null,
 		caldavConnection = null,
 		activeCalendarConnection = null,
 		calendarConnectError = null,
+		microsoftConnectError = null,
 		caldavConnectError = null,
 		caldavForm,
 		viewState = { kind: 'ready' },
@@ -100,6 +106,8 @@
 		mailboxOAuthError = null,
 		onConnectCalendar,
 		onDisconnectCalendar,
+		onConnectMicrosoftCalendar,
+		onDisconnectMicrosoftCalendar,
 		onSaveCaldav,
 		onTestCaldav,
 		onDisconnectCaldav
@@ -116,11 +124,26 @@
 	] as const;
 
 	let activeTab = $state<(typeof tabs)[number]['id']>(initialTab());
+
+	$effect(() => {
+		if (!browser) return;
+		const syncHash = () => {
+			if (window.location.hash === '#mail') activeTab = 'mail';
+			else if (window.location.hash === '#calendar') activeTab = 'calendar';
+		};
+		window.addEventListener('hashchange', syncHash);
+		return () => window.removeEventListener('hashchange', syncHash);
+	});
 	const canEditCalendar = $derived(canMutateCalendarConnection(role));
 	const googleActive = $derived(
 		googleConnection?.provider === 'google' &&
 			googleConnection?.status === 'connected' &&
 			Boolean(googleConnection?.credentials_configured)
+	);
+	const microsoftActive = $derived(
+		microsoftConnection?.provider === 'microsoft' &&
+			microsoftConnection?.status === 'connected' &&
+			Boolean(microsoftConnection?.credentials_configured)
 	);
 	const caldavActive = $derived(
 		caldavConnection?.provider === 'caldav' &&
@@ -198,9 +221,9 @@
 								<div>
 									<h2 class="text-lg font-semibold tracking-tight">Calendar</h2>
 									<p class="text-sm text-muted-foreground">
-										Connect Google OAuth or CalDAV (Mailcow/SOGo) for this organisation membership.
-										Push is one-way from Headquarters meetings — the meetings calendar works without
-										a connection.
+										Connect Microsoft 365 / Outlook, Google Calendar, or CalDAV (Mailcow/SOGo) for
+										this organisation membership. Push is one-way from Headquarters meetings — the
+										meetings calendar works without a connection.
 									</p>
 								</div>
 
@@ -211,17 +234,28 @@
 									{#if activeProviderLabel}
 										Active sync: <span class="font-medium text-foreground"
 											>{activeProviderLabel}</span
-										>. Only one provider can push at a time — connecting the other disables this
-										one.
+										>. Only one provider can push at a time — connecting another disables this one.
 									{:else}
-										Only one active sync per membership (XOR). Connecting Google or CalDAV disables
-										the other if it was active.
+										Only one active sync per membership (XOR). Connecting Microsoft 365, Google, or
+										CalDAV disables the others if active.
 									{/if}
 								</p>
 
 								<ProfileCalendarForm
+									provider="microsoft"
+									connection={microsoftConnection}
+									otherProviderActive={googleActive || caldavActive}
+									{activeProviderLabel}
+									connectError={microsoftConnectError}
+									canEdit={canEditCalendar}
+									onConnect={onConnectMicrosoftCalendar}
+									onDisconnect={onDisconnectMicrosoftCalendar}
+								/>
+								<ProfileCalendarForm
+									provider="google"
 									connection={googleConnection}
-									otherProviderActive={caldavActive}
+									otherProviderActive={microsoftActive || caldavActive}
+									{activeProviderLabel}
 									connectError={calendarConnectError}
 									canEdit={canEditCalendar}
 									onConnect={onConnectCalendar}
@@ -230,7 +264,8 @@
 								<ProfileCaldavForm
 									form={caldavForm}
 									connection={caldavConnection}
-									otherProviderActive={googleActive}
+									otherProviderActive={googleActive || microsoftActive}
+									{activeProviderLabel}
 									connectError={caldavConnectError}
 									canEdit={canEditCalendar}
 									onValidSubmit={onSaveCaldav}

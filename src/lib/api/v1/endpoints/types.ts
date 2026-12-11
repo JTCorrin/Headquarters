@@ -709,7 +709,7 @@ export interface MailboxEndpoints {
 	): Promise<ApiMailboxAccount>;
 }
 
-/** Personal calendar (Google OAuth + CalDAV credentials) — never echoes secrets. */
+/** Personal calendar (Google/Microsoft 365 OAuth + CalDAV credentials) — never echoes secrets. */
 export interface CalendarEndpoints {
 	get(
 		signal?: AbortSignal,
@@ -717,7 +717,14 @@ export interface CalendarEndpoints {
 	): Promise<ApiCalendarConnection>;
 	put(body: ApiCalendarCaldavPutBody, signal?: AbortSignal): Promise<ApiCalendarConnection>;
 	test(body?: { password?: string }, signal?: AbortSignal): Promise<ApiCalendarTestResult>;
-	startOAuth(signal?: AbortSignal): Promise<ApiCalendarOAuthStart>;
+	startOAuth(
+		signal?: AbortSignal,
+		options?: { provider?: 'google' | 'microsoft' }
+	): Promise<ApiCalendarOAuthStart>;
+	completeOAuth(
+		body: { code: string; state: string; provider?: 'google' | 'microsoft' },
+		signal?: AbortSignal
+	): Promise<ApiCalendarConnection>;
 	disconnect(options?: { provider?: ApiCalendarProvider; signal?: AbortSignal }): Promise<void>;
 }
 

@@ -103,6 +103,7 @@ export function calendarConnectionLabel(connection: CalendarConnectionResource):
 	}
 	if (connection.status === 'connected') {
 		if (connection.provider === 'caldav') return 'CalDAV connected';
+		if (connection.provider === 'microsoft') return 'Microsoft 365 Calendar connected';
 		return 'Google Calendar connected';
 	}
 	if (connection.status === 'pending') return 'Connecting…';

@@ -14,16 +14,25 @@ import {
   parseTokenBlob,
   serializeTokenBlob,
 } from '../_shared/google-calendar.ts'
+import {
+  createLiveMicrosoftCalendarClient,
+  createStubMicrosoftCalendarClient,
+} from '../_shared/microsoft-calendar.ts'
 
 type DatabaseClient = SupabaseClient<Database>
+type SupportedCalendarProvider = 'google' | 'microsoft' | 'caldav'
 
 type ActiveConnection = {
   id: string
-  provider: 'google' | 'caldav'
+  provider: SupportedCalendarProvider
   calendar_id: string
   caldav_url: string | null
   account_email: string | null
   token_blob: string
+}
+
+function isSupportedProvider(value: unknown): value is SupportedCalendarProvider {
+  return value === 'google' || value === 'microsoft' || value === 'caldav'
 }
 
 async function loadActiveConnection(
@@ -40,13 +49,13 @@ async function loadActiveConnection(
     .eq('status', 'active')
     .is('deleted_at', null)
 
-  if (preferredProvider === 'google' || preferredProvider === 'caldav') {
+  if (isSupportedProvider(preferredProvider)) {
     query = query.eq('provider', preferredProvider)
   }
 
   const { data: row, error } = await query.maybeSingle()
   if (error || !row) return null
-  if (row.provider !== 'google' && row.provider !== 'caldav') return null
+  if (!isSupportedProvider(row.provider)) return null
 
   const url = Deno.env.get('SUPABASE_URL')
   const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
@@ -118,7 +127,7 @@ async function persistExternalIds(
   db: DatabaseClient,
   orgId: string,
   meeting: MeetingRow,
-  provider: 'google' | 'caldav',
+  provider: SupportedCalendarProvider,
   externalId: string,
   requestId: string,
 ): Promise<MeetingRow> {
@@ -161,12 +170,13 @@ async function pushViaGoogle(
         await db.rpc('upsert_calendar_connection_tokens', {
           p_org_id: orgId,
           p_token_blob: serializeTokenBlob(next),
+          p_provider: 'google',
         })
       },
     })
 
   const event = toGoogleEventInput(meeting)
-  let externalId = meeting.external_event_id
+  let externalId = meeting.calendar_provider === 'google' ? meeting.external_event_id : null
   if (externalId) {
     await client.patchEvent(connection.calendar_id, externalId, event)
   } else {
@@ -179,6 +189,50 @@ async function pushViaGoogle(
     orgId,
     meeting,
     'google',
+    externalId,
+    requestId,
+  )
+  await db.rpc('set_calendar_connection_error', {
+    p_connection_id: connection.id,
+    p_error_code: null,
+  })
+  return updated
+}
+
+async function pushViaMicrosoft(
+  db: DatabaseClient,
+  orgId: string,
+  connection: ActiveConnection,
+  meeting: MeetingRow,
+  requestId: string,
+): Promise<MeetingRow> {
+  const blob = parseTokenBlob(connection.token_blob)
+  const client = blob.stub || isCalendarSyncStubMode()
+    ? createStubMicrosoftCalendarClient(meeting.id)
+    : createLiveMicrosoftCalendarClient(blob, {
+      onRotate: async (next) => {
+        await db.rpc('upsert_calendar_connection_tokens', {
+          p_org_id: orgId,
+          p_token_blob: serializeTokenBlob(next),
+          p_provider: 'microsoft',
+        })
+      },
+    })
+
+  const event = toGoogleEventInput(meeting)
+  let externalId = meeting.calendar_provider === 'microsoft' ? meeting.external_event_id : null
+  if (externalId) {
+    await client.patchEvent(connection.calendar_id, externalId, event)
+  } else {
+    const created = await client.insertEvent(connection.calendar_id, event)
+    externalId = created.id
+  }
+
+  const updated = await persistExternalIds(
+    db,
+    orgId,
+    meeting,
+    'microsoft',
     externalId,
     requestId,
   )
@@ -232,7 +286,7 @@ async function pushViaCaldav(
 /**
  * Best-effort calendar push after meeting create/update.
  * Never throws — HQ CRUD must succeed even if remote calendar fails.
- * XOR: uses the membership's single active connection (google or caldav).
+ * XOR: uses the membership's single active connection (google, microsoft, or caldav).
  */
 export async function pushMeetingToCalendar(
   db: DatabaseClient,
@@ -244,8 +298,7 @@ export async function pushMeetingToCalendar(
   if (!membershipId) return meeting
 
   try {
-    const preferred = meeting.calendar_provider === 'google' ||
-        meeting.calendar_provider === 'caldav'
+    const preferred = isSupportedProvider(meeting.calendar_provider)
       ? meeting.calendar_provider
       : null
     const connection = await loadActiveConnection(db, orgId, membershipId, preferred)
@@ -253,6 +306,9 @@ export async function pushMeetingToCalendar(
 
     if (connection.provider === 'caldav') {
       return await pushViaCaldav(db, connection, meeting, requestId)
+    }
+    if (connection.provider === 'microsoft') {
+      return await pushViaMicrosoft(db, orgId, connection, meeting, requestId)
     }
     return await pushViaGoogle(db, orgId, connection, meeting, requestId)
   } catch (err) {
@@ -301,6 +357,20 @@ export async function cancelMeetingOnCalendar(
         forceStub: secret.stub === true,
       })
       await client.deleteEvent(meeting.external_event_id)
+    } else if (connection.provider === 'microsoft') {
+      const blob = parseTokenBlob(connection.token_blob)
+      const client = blob.stub || isCalendarSyncStubMode()
+        ? createStubMicrosoftCalendarClient(meeting.id)
+        : createLiveMicrosoftCalendarClient(blob, {
+          onRotate: async (next) => {
+            await db.rpc('upsert_calendar_connection_tokens', {
+              p_org_id: orgId,
+              p_token_blob: serializeTokenBlob(next),
+              p_provider: 'microsoft',
+            })
+          },
+        })
+      await client.deleteEvent(connection.calendar_id, meeting.external_event_id)
     } else {
       const blob = parseTokenBlob(connection.token_blob)
       const client = blob.stub || isCalendarSyncStubMode()

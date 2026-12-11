@@ -48,7 +48,7 @@ function memberships() {
 	};
 }
 
-function disconnectedCalendar(provider: 'google' | 'caldav' = 'google') {
+function disconnectedCalendar(provider: 'google' | 'microsoft' | 'caldav' = 'google') {
 	return {
 		provider,
 		status: 'disconnected',
@@ -63,6 +63,7 @@ function disconnectedCalendar(provider: 'google' | 'caldav' = 'google') {
 function calendarGetHandler(options: {
 	active?: Record<string, unknown>;
 	google?: Record<string, unknown>;
+	microsoft?: Record<string, unknown>;
 	caldav?: Record<string, unknown>;
 }) {
 	return async (request: Request) => {
@@ -70,12 +71,20 @@ function calendarGetHandler(options: {
 		if (provider === 'google') {
 			return { body: { data: options.google ?? disconnectedCalendar('google') } };
 		}
+		if (provider === 'microsoft') {
+			return { body: { data: options.microsoft ?? disconnectedCalendar('microsoft') } };
+		}
 		if (provider === 'caldav') {
 			return { body: { data: options.caldav ?? disconnectedCalendar('caldav') } };
 		}
 		return {
 			body: {
-				data: options.active ?? options.google ?? options.caldav ?? disconnectedCalendar('google')
+				data:
+					options.active ??
+					options.microsoft ??
+					options.google ??
+					options.caldav ??
+					disconnectedCalendar('google')
 			}
 		};
 	};
@@ -323,6 +332,39 @@ describe('PersonalSettingsController', () => {
 		await expect.poll(() => oauthStarts).toBe(1);
 		await expect
 			.element(page.getByTestId('calendar-connect-error'))
+			.toHaveTextContent(/did not return a redirect URL/i);
+	});
+
+	it('starts Microsoft 365 calendar OAuth with provider=microsoft', async () => {
+		let startedProvider = '';
+		const session = createOrgSession({
+			storage: memoryStorage({ 'hq.selected-org-id': ORG_A }),
+			initialOrgId: ORG_A
+		});
+		const api = createApiV1Client({
+			fetch: createMockFetch({
+				'GET /api/v1/organisations': async () => ({ body: memberships() }),
+				'GET /api/v1/profile/preferences': async () => ({
+					body: { data: { theme_preference: null, locale: null, timezone: null } }
+				}),
+				'GET /api/v1/me/mailbox': async () => apiError(404, 'NOT_FOUND', 'No mailbox'),
+				'GET /api/v1/me/calendar': calendarGetHandler({}),
+				'GET /api/v1/me/calendar/oauth/start': async (request) => {
+					startedProvider = new URL(request.url).searchParams.get('provider') ?? '';
+					return { body: { data: { url: '', state: 'cal_ms_test' } } };
+				}
+			}),
+			getOrgId: () => session.selectedOrgId
+		});
+
+		render(PersonalSettingsController, { api, session });
+
+		await page.getByRole('tab', { name: 'Calendar' }).click();
+		await expect.element(page.getByTestId('profile-microsoft-calendar-form')).toBeInTheDocument();
+		await page.getByTestId('microsoft-calendar-connect').click();
+		await expect.poll(() => startedProvider).toBe('microsoft');
+		await expect
+			.element(page.getByTestId('microsoft-calendar-connect-error'))
 			.toHaveTextContent(/did not return a redirect URL/i);
 	});
 

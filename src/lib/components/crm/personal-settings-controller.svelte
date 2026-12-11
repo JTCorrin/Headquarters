@@ -77,8 +77,10 @@
 	let mailboxAccount = $state<MailboxAccountResource | null>(null);
 	let activeCalendarConnection = $state<CalendarConnectionResource>(emptyCalendarConnection());
 	let googleConnection = $state<CalendarConnectionResource>(emptyCalendarConnection());
+	let microsoftConnection = $state<CalendarConnectionResource>(emptyCalendarConnection());
 	let caldavConnection = $state<CalendarConnectionResource>(emptyCalendarConnection());
 	let calendarConnectError = $state<string | null>(null);
+	let microsoftConnectError = $state<string | null>(null);
 	let caldavConnectError = $state<string | null>(null);
 	let mailboxOAuthError = $state<string | null>(null);
 	let switchError = $state<string | null>(null);
@@ -216,22 +218,26 @@
 			}
 
 			try {
-				const [active, google, caldav] = await Promise.all([
+				const [active, google, microsoft, caldav] = await Promise.all([
 					api.calendar.get(),
 					api.calendar.get(undefined, { provider: 'google' }),
+					api.calendar.get(undefined, { provider: 'microsoft' }),
 					api.calendar.get(undefined, { provider: 'caldav' })
 				]);
 				if (isStale(epoch)) return;
 				activeCalendarConnection = toCalendarConnectionResource(active);
 				googleConnection = toCalendarConnectionResource(google);
+				microsoftConnection = toCalendarConnectionResource(microsoft);
 				caldavConnection = toCalendarConnectionResource(caldav);
 				caldavForm.form.set(caldavFormFromResource(caldavConnection));
 				calendarConnectError = null;
+				microsoftConnectError = null;
 				caldavConnectError = null;
 			} catch (error) {
 				if (isStale(epoch)) return;
 				activeCalendarConnection = emptyCalendarConnection();
 				googleConnection = emptyCalendarConnection();
+				microsoftConnection = emptyCalendarConnection();
 				caldavConnection = emptyCalendarConnection();
 				caldavForm.form.set(emptyCaldavFormData());
 				if (!(isApiClientError(error) && (error.status === 404 || error.code === 'NOT_FOUND'))) {
@@ -471,6 +477,53 @@
 		}
 	}
 
+	async function onConnectMicrosoftCalendar() {
+		const epoch = captureEpoch();
+		microsoftConnectError = null;
+		if (!canMutateCalendarConnection(role)) {
+			microsoftConnectError = 'Readonly members cannot connect Microsoft 365 Calendar.';
+			return false;
+		}
+		try {
+			const start = await api.calendar.startOAuth(undefined, { provider: 'microsoft' });
+			if (isStale(epoch)) return false;
+			const redirectUrl = start?.url?.trim() ?? '';
+			if (!redirectUrl) {
+				microsoftConnectError = 'Calendar OAuth start did not return a redirect URL.';
+				return false;
+			}
+			if (browser) {
+				window.location.assign(redirectUrl);
+			}
+			return true;
+		} catch (error) {
+			if (isStale(epoch)) return false;
+			microsoftConnectError = userMessage(error, 'Could not start Microsoft 365 Calendar connect.');
+			return false;
+		}
+	}
+
+	async function onDisconnectMicrosoftCalendar() {
+		const epoch = captureEpoch();
+		microsoftConnectError = null;
+		try {
+			await api.calendar.disconnect({ provider: 'microsoft' });
+			if (isStale(epoch)) {
+				void loadAll();
+				return false;
+			}
+			void loadAll();
+			viewState = { kind: 'ready' };
+		} catch (error) {
+			if (isStale(epoch)) {
+				void loadAll();
+				return false;
+			}
+			microsoftConnectError = userMessage(error, 'Could not disconnect Microsoft 365 Calendar.');
+			return false;
+		}
+	}
+
 	async function onSaveCaldav() {
 		const epoch = captureEpoch();
 		caldavConnectError = null;
@@ -614,9 +667,11 @@
 				{mailboxForm}
 				{mailboxAccount}
 				{googleConnection}
+				{microsoftConnection}
 				{caldavConnection}
 				{activeCalendarConnection}
 				{calendarConnectError}
+				{microsoftConnectError}
 				{caldavConnectError}
 				{caldavForm}
 				{viewState}
@@ -631,6 +686,8 @@
 				{mailboxOAuthError}
 				{onConnectCalendar}
 				{onDisconnectCalendar}
+				{onConnectMicrosoftCalendar}
+				{onDisconnectMicrosoftCalendar}
 				{onSaveCaldav}
 				{onTestCaldav}
 				{onDisconnectCaldav}

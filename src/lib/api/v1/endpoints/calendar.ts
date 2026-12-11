@@ -54,8 +54,20 @@ export function createCalendarEndpoints(request: ApiRequestFn): CalendarEndpoint
 			});
 			return data;
 		},
-		startOAuth: async (signal) => {
-			const { data } = await request<ApiCalendarOAuthStart>('/api/v1/me/calendar/oauth/start', {
+		startOAuth: async (signal, options) => {
+			const path = options?.provider
+				? `/api/v1/me/calendar/oauth/start?provider=${encodeURIComponent(options.provider)}`
+				: '/api/v1/me/calendar/oauth/start';
+			const { data } = await request<ApiCalendarOAuthStart>(path, {
+				orgScoped: true,
+				signal
+			});
+			return data;
+		},
+		completeOAuth: async (body, signal) => {
+			const { data } = await request<ApiCalendarConnection>('/api/v1/me/calendar/oauth/callback', {
+				method: 'POST',
+				body,
 				orgScoped: true,
 				signal
 			});

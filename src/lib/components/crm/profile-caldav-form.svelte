@@ -16,8 +16,10 @@
 	export interface ProfileCaldavFormProps {
 		form: SuperForm<CaldavFormData>;
 		connection?: CalendarConnectionResource | null;
-		/** True when Google (or another provider) is the active push connection (XOR). */
+		/** True when Google or Microsoft (another provider) is the active push connection (XOR). */
 		otherProviderActive?: boolean;
+		/** Display label of the currently active other provider, when known. */
+		activeProviderLabel?: string | null;
 		connectError?: string | null;
 		canEdit?: boolean;
 		submitLabel?: string;
@@ -31,6 +33,7 @@
 		form,
 		connection = null,
 		otherProviderActive = false,
+		activeProviderLabel = null,
 		connectError = null,
 		canEdit = true,
 		submitLabel = 'Save CalDAV',
@@ -129,7 +132,8 @@
 
 	{#if otherProviderActive && !connected}
 		<p class="text-xs text-muted-foreground" data-testid="caldav-xor-note">
-			Google is the active sync. Saving CalDAV disables Google push until you reconnect it.
+			{activeProviderLabel ?? 'Google'} is the active sync. Saving CalDAV disables {activeProviderLabel ??
+				'Google'} push until you reconnect it.
 		</p>
 	{/if}
 

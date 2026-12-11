@@ -3277,6 +3277,7 @@ export type Database = {
           p_account_email?: string | null
           p_external_account_id?: string | null
           p_calendar_id?: string | null
+          p_provider?: string
         }
         Returns: Json
       }

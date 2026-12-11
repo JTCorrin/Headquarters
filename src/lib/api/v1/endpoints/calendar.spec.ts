@@ -150,4 +150,66 @@ describe('calendar endpoints', () => {
 
 		await expect(api.calendar.disconnect({ provider: 'caldav' })).resolves.toBeUndefined();
 	});
+
+	it('starts and completes Microsoft 365 calendar OAuth and disconnects with provider=microsoft', async () => {
+		let startProvider = '';
+		let callbackBody: unknown = null;
+		const api = createApiV1Client({
+			fetch: createMockFetch({
+				'GET /api/v1/me/calendar/oauth/start': async (request) => {
+					startProvider = new URL(request.url).searchParams.get('provider') ?? '';
+					return {
+						body: {
+							data: {
+								url: 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize?state=cal_ms_123',
+								state: 'cal_ms_123'
+							}
+						}
+					};
+				},
+				'POST /api/v1/me/calendar/oauth/callback': async (request) => {
+					callbackBody = await request.json();
+					return {
+						body: {
+							data: {
+								provider: 'microsoft',
+								status: 'active',
+								credentials_configured: true,
+								config: { account_email: 'joe@corrindata.com', calendar_id: 'primary' },
+								account_email: 'joe@corrindata.com',
+								calendar_id: 'primary',
+								last_error_code: null,
+								last_sync_at: null
+							}
+						}
+					};
+				},
+				'DELETE /api/v1/me/calendar': async (request) => {
+					expect(new URL(request.url).searchParams.get('provider')).toBe('microsoft');
+					return { status: 204 };
+				}
+			}),
+			getOrgId: () => 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
+		});
+
+		const start = await api.calendar.startOAuth(undefined, { provider: 'microsoft' });
+		expect(startProvider).toBe('microsoft');
+		expect(start.url).toContain('login.microsoftonline.com');
+		expect(start.state).toBe('cal_ms_123');
+
+		const connected = await api.calendar.completeOAuth({
+			code: 'auth-code',
+			state: 'cal_ms_123',
+			provider: 'microsoft'
+		});
+		expect(callbackBody).toEqual({
+			code: 'auth-code',
+			state: 'cal_ms_123',
+			provider: 'microsoft'
+		});
+		expect(connected.provider).toBe('microsoft');
+		expect(connected.account_email).toBe('joe@corrindata.com');
+
+		await expect(api.calendar.disconnect({ provider: 'microsoft' })).resolves.toBeUndefined();
+	});
 });

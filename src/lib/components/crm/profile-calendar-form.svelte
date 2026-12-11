@@ -9,9 +9,12 @@
 	import { cn } from '$lib/utils.js';
 
 	export interface ProfileCalendarFormProps {
+		provider?: 'google' | 'microsoft';
 		connection?: CalendarConnectionResource | null;
 		/** True when another provider is the active push connection (XOR). */
 		otherProviderActive?: boolean;
+		/** Display label of the currently active other provider, when known. */
+		activeProviderLabel?: string | null;
 		connectError?: string | null;
 		/** False for readonly — status still visible. */
 		canEdit?: boolean;
@@ -21,8 +24,10 @@
 	}
 
 	let {
+		provider = 'google',
 		connection = null,
 		otherProviderActive = false,
+		activeProviderLabel = null,
 		connectError = null,
 		canEdit = true,
 		class: className,
@@ -32,6 +37,17 @@
 
 	let pendingConnect = $state(false);
 	let pendingDisconnect = $state(false);
+
+	const isMicrosoft = $derived(provider === 'microsoft');
+	const title = $derived(isMicrosoft ? 'Microsoft 365 / Outlook Calendar' : 'Google Calendar');
+	const shortName = $derived(isMicrosoft ? 'Microsoft' : 'Google');
+	const connectButtonLabel = $derived(
+		isMicrosoft ? 'Sign in with Microsoft 365' : 'Connect Google Calendar'
+	);
+	const testIdPrefix = $derived(isMicrosoft ? 'microsoft-' : '');
+	const otherLabel = $derived(
+		activeProviderLabel ?? calendarProviderDisplayName(isMicrosoft ? 'google' : 'caldav')
+	);
 
 	const status = $derived(connection?.status ?? 'disconnected');
 	const connected = $derived(status === 'connected' && Boolean(connection?.credentials_configured));
@@ -69,34 +85,45 @@
 
 <div
 	class={cn('space-y-4 rounded-2xl border border-border bg-card p-4 md:p-5', className)}
-	data-testid="profile-calendar-form"
+	data-testid={isMicrosoft ? 'profile-microsoft-calendar-form' : 'profile-calendar-form'}
 >
 	<div class="flex flex-wrap items-start justify-between gap-3">
 		<div class="min-w-0 space-y-1">
-			<p class="font-medium">Google Calendar</p>
-			<p class="text-sm text-muted-foreground" data-testid="calendar-connection-label">
+			<p class="font-medium">{title}</p>
+			<p
+				class="text-sm text-muted-foreground"
+				data-testid={`${testIdPrefix}calendar-connection-label`}
+			>
 				{connection ? calendarConnectionLabel(connection) : 'Not connected'}
 			</p>
 		</div>
-		<span data-testid="calendar-connection-status">
+		<span data-testid={`${testIdPrefix}calendar-connection-status`}>
 			<StatusBadge status={statusLabel} />
 		</span>
 	</div>
 
 	<p class="text-sm text-muted-foreground">
-		Headquarters meetings stay the source of truth. When Google is the active sync,
-		create/update/delete pushes to your Google Calendar. Tokens never appear here.
+		Headquarters meetings stay the source of truth. When {shortName} is the active sync, create/update/delete
+		pushes to your {isMicrosoft ? 'Microsoft 365 / Outlook calendar' : 'Google Calendar'}. Tokens
+		never appear here.
 	</p>
 
 	{#if otherProviderActive && !connected}
-		<p class="text-xs text-muted-foreground" data-testid="calendar-google-xor-note">
-			{calendarProviderDisplayName('caldav')} is the active sync. Connecting Google disables CalDAV push
-			until you reconnect it.
+		<p
+			class="text-xs text-muted-foreground"
+			data-testid={isMicrosoft ? 'calendar-microsoft-xor-note' : 'calendar-google-xor-note'}
+		>
+			{otherLabel} is the active sync. Connecting {shortName} disables {otherLabel} push until you reconnect
+			it.
 		</p>
 	{/if}
 
 	{#if connectError}
-		<p class="text-sm text-destructive" role="alert" data-testid="calendar-connect-error">
+		<p
+			class="text-sm text-destructive"
+			role="alert"
+			data-testid={`${testIdPrefix}calendar-connect-error`}
+		>
 			{connectError}
 		</p>
 	{/if}
@@ -108,7 +135,7 @@
 					type="button"
 					variant="outline"
 					disabled={busy}
-					data-testid="calendar-disconnect"
+					data-testid={`${testIdPrefix}calendar-disconnect`}
 					onclick={handleDisconnect}
 				>
 					{pendingDisconnect ? 'Disconnecting…' : 'Disconnect'}
@@ -117,15 +144,15 @@
 				<Button
 					type="button"
 					disabled={busy || !onConnect}
-					data-testid="calendar-connect"
+					data-testid={`${testIdPrefix}calendar-connect`}
 					onclick={handleConnect}
 				>
-					{pendingConnect ? 'Redirecting…' : 'Connect Google Calendar'}
+					{pendingConnect ? 'Redirecting…' : connectButtonLabel}
 				</Button>
 			{/if}
 		</div>
 	{:else}
-		<p class="text-sm text-muted-foreground" data-testid="calendar-readonly-note">
+		<p class="text-sm text-muted-foreground" data-testid={`${testIdPrefix}calendar-readonly-note`}>
 			Ask an owner, admin, or member to connect a personal calendar for push sync.
 		</p>
 	{/if}

@@ -12,11 +12,18 @@
 
 	const stateFromUrl = $derived(page.url.searchParams.get('state')?.trim() ?? '');
 	const isAgentEmailFlow = $derived(stateFromUrl.startsWith('agent_'));
+	const isCalendarFlow = $derived(stateFromUrl.startsWith('cal_ms_'));
 	const backHref = $derived(isAgentEmailFlow ? integrationsHref : settingsHref);
-	const backLabel = $derived(isAgentEmailFlow ? 'Back to Integrations' : 'Back to Mail settings');
+	const backLabel = $derived(
+		isAgentEmailFlow
+			? 'Back to Integrations'
+			: isCalendarFlow
+				? 'Back to Calendar settings'
+				: 'Back to Mail settings'
+	);
 
 	let status = $state<'working' | 'error'>('working');
-	let message = $state('Connecting mailbox…');
+	let message = $state('Connecting account…');
 
 	onMount(() => {
 		void (async () => {
@@ -25,7 +32,10 @@
 			const errorDescription = params.get('error_description')?.trim();
 			if (error) {
 				status = 'error';
-				message = errorDescription || error || 'Mailbox connect was cancelled.';
+				message =
+					errorDescription ||
+					error ||
+					(isCalendarFlow ? 'Calendar connect was cancelled.' : 'Mailbox connect was cancelled.');
 				return;
 			}
 
@@ -42,6 +52,14 @@
 					await api.orgAgentEmail.completeOAuth({ code, state: stateParam });
 					await goto(integrationsHref, { replaceState: true });
 					window.location.hash = 'agent-email';
+				} else if (stateParam.startsWith('cal_ms_')) {
+					await api.calendar.completeOAuth({
+						code,
+						state: stateParam,
+						provider: 'microsoft'
+					});
+					await goto(settingsHref, { replaceState: true });
+					window.location.hash = 'calendar';
 				} else {
 					await api.mailbox.completeOAuth({ code, state: stateParam });
 					await goto(settingsHref, { replaceState: true });
@@ -53,7 +71,9 @@
 					? err.message
 					: isAgentEmailFlow
 						? 'Could not finish agent email connect. Try again from Integrations.'
-						: 'Could not finish mailbox connect. Try again from Mail settings.';
+						: isCalendarFlow
+							? 'Could not finish calendar connect. Try again from Calendar settings.'
+							: 'Could not finish mailbox connect. Try again from Mail settings.';
 			}
 		})();
 	});
@@ -65,8 +85,12 @@
 			{status === 'working'
 				? isAgentEmailFlow
 					? 'Finishing agent email connect'
-					: 'Finishing mailbox connect'
-				: 'Mailbox connect failed'}
+					: isCalendarFlow
+						? 'Finishing calendar connect'
+						: 'Finishing mailbox connect'
+				: isCalendarFlow
+					? 'Calendar connect failed'
+					: 'Mailbox connect failed'}
 		</p>
 		<p class="text-sm text-muted-foreground" role={status === 'error' ? 'alert' : 'status'}>
 			{message}
