@@ -21,6 +21,10 @@ export const APPROVAL_REQUIRED_TOOLS = new Set<string>([
 	'reply_email',
 	'launch_campaign',
 	'cancel_campaign',
+	'activate_recurring_invoice',
+	'pause_recurring_invoice',
+	'resume_recurring_invoice',
+	'cancel_recurring_invoice',
 	'convert_lead',
 	'delete_card',
 	'delete_email_template',
@@ -41,6 +45,9 @@ const MUTATING_PREFIXES = [
 	'adjust_',
 	'replace_',
 	'launch_',
+	'activate_',
+	'pause_',
+	'resume_',
 	'cancel_',
 	'add_',
 	'convert_',
@@ -124,6 +131,14 @@ export function approvalReasonForTool(toolName: string): string {
 			return 'Freezes recipients and starts sending campaign emails.';
 		case 'cancel_campaign':
 			return 'Cancels an active or scheduled email campaign.';
+		case 'activate_recurring_invoice':
+			return 'Activates this recurring schedule to start generating invoices automatically.';
+		case 'pause_recurring_invoice':
+			return 'Pauses this active recurring invoice schedule.';
+		case 'resume_recurring_invoice':
+			return 'Resumes this paused recurring invoice schedule.';
+		case 'cancel_recurring_invoice':
+			return 'Permanently cancels this recurring invoice schedule.';
 		case 'convert_lead':
 			return 'Converts this lead to won and creates/links a client.';
 		case 'delete_card':
@@ -211,6 +226,12 @@ const TOOL_LABELS: Record<string, string> = {
 	update_bill: 'Update draft bill',
 	list_recurring_invoices: 'List recurring schedules',
 	get_recurring_invoice: 'Get recurring schedule',
+	create_recurring_invoice: 'Create recurring schedule',
+	update_recurring_invoice: 'Update recurring schedule',
+	activate_recurring_invoice: 'Activate recurring schedule',
+	pause_recurring_invoice: 'Pause recurring schedule',
+	resume_recurring_invoice: 'Resume recurring schedule',
+	cancel_recurring_invoice: 'Cancel recurring schedule',
 	list_notes: 'List private notes',
 	get_note: 'Get private note',
 	create_note: 'Create note',

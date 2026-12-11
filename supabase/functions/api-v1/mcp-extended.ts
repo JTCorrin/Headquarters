@@ -93,6 +93,9 @@ const WRITE_TOOL_PREFIXES = [
   'adjust_',
   'replace_',
   'launch_',
+  'activate_',
+  'pause_',
+  'resume_',
   'cancel_',
   'add_',
   'convert_',
@@ -402,7 +405,10 @@ export const EXTENDED_TOOLS: McpToolDef[] = [
       properties: {
         limit: { type: 'integer', minimum: 1, maximum: 100 },
         cursor: { type: 'string' },
-        status: { type: 'string', enum: ['active', 'paused', 'completed', 'cancelled'] },
+        status: {
+          type: 'string',
+          enum: ['draft', 'active', 'paused', 'completed', 'cancelled'],
+        },
       },
       additionalProperties: false,
     },
@@ -414,6 +420,217 @@ export const EXTENDED_TOOLS: McpToolDef[] = [
       type: 'object',
       properties: { id: { type: 'string', format: 'uuid' } },
       required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'create_recurring_invoice',
+    description:
+      'Create a draft recurring invoice schedule (POST /api/v1/recurring-invoice-schedules). Required: name, client_id, frequency (daily|weekly|monthly|yearly), and lines (each with description_template, quantity, and unit_price_cents or product_id). Defaults: interval_count=1, due_days=14, delivery_mode=draft, pricing_mode=fixed, local_run_time=09:00:00. After creating a draft, call activate_recurring_invoice to start generating invoices on schedule.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', minLength: 1, maxLength: 200 },
+        client_id: { type: 'string', format: 'uuid' },
+        contact_id: { type: ['string', 'null'], format: 'uuid' },
+        owner_membership_id: { type: ['string', 'null'], format: 'uuid' },
+        currency: { type: 'string' },
+        frequency: { type: 'string', enum: ['daily', 'weekly', 'monthly', 'yearly'] },
+        interval_count: { type: 'integer', minimum: 1, maximum: 365 },
+        start_on: { type: 'string', description: 'YYYY-MM-DD' },
+        anchor_on: { type: 'string', description: 'YYYY-MM-DD' },
+        end_on: { type: ['string', 'null'], description: 'YYYY-MM-DD or null' },
+        weekdays: {
+          type: ['array', 'null'],
+          items: { type: 'integer', minimum: 1, maximum: 7 },
+          description: 'ISO weekdays 1 (Mon)–7 (Sun) for weekly schedules',
+        },
+        day_of_month: { type: ['integer', 'null'], minimum: 1, maximum: 31 },
+        month_of_year: { type: ['integer', 'null'], minimum: 1, maximum: 12 },
+        month_end_policy: { type: 'string', enum: ['clamp', 'last_day', 'skip'] },
+        timezone: { type: 'string', description: 'IANA timezone e.g. Europe/London' },
+        local_run_time: { type: 'string', description: 'HH:MM:SS (default 09:00:00)' },
+        max_occurrences: { type: ['integer', 'null'], minimum: 1 },
+        due_days: { type: 'integer', minimum: 0, maximum: 3650 },
+        delivery_mode: { type: 'string', enum: ['draft', 'auto_send'] },
+        pricing_mode: { type: 'string', enum: ['fixed', 'catalog_at_generation'] },
+        catch_up_policy: { type: 'string', enum: ['skip', 'latest', 'all'] },
+        max_catch_up_runs: { type: 'integer', minimum: 1, maximum: 12 },
+        purchase_order_number: { type: ['string', 'null'] },
+        payment_terms: { type: ['string', 'null'] },
+        notes: { type: ['string', 'null'] },
+        internal_notes: { type: ['string', 'null'] },
+        recipients: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              contact_id: { type: 'string', format: 'uuid' },
+              is_billing: { type: 'boolean' },
+            },
+            required: ['contact_id'],
+            additionalProperties: false,
+          },
+        },
+        lines: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              product_id: { type: ['string', 'null'], format: 'uuid' },
+              description_template: { type: 'string', minLength: 1, maxLength: 200 },
+              description: { type: 'string', minLength: 1, maxLength: 200 },
+              quantity: { type: 'number' },
+              unit_price_cents: { type: 'integer', minimum: 0 },
+              discount_percent: { type: 'number', minimum: 0, maximum: 100 },
+              tax_rate_percent: {
+                type: 'number',
+                minimum: 0,
+                maximum: 100,
+                description:
+                  'Omit to inherit product tax rate, else org default. Send 0 for zero-rated.',
+              },
+              position: { type: 'integer', minimum: 0 },
+              active: { type: 'boolean' },
+            },
+            required: ['quantity'],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ['name', 'client_id', 'frequency', 'lines'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'update_recurring_invoice',
+    description:
+      'Update a recurring invoice schedule (PATCH /api/v1/recurring-invoice-schedules/{id}). Requires version for If-Match.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', format: 'uuid' },
+        version: { type: 'integer', minimum: 1 },
+        name: { type: 'string', minLength: 1, maxLength: 200 },
+        client_id: { type: 'string', format: 'uuid' },
+        contact_id: { type: ['string', 'null'], format: 'uuid' },
+        owner_membership_id: { type: ['string', 'null'], format: 'uuid' },
+        currency: { type: 'string' },
+        frequency: { type: 'string', enum: ['daily', 'weekly', 'monthly', 'yearly'] },
+        interval_count: { type: 'integer', minimum: 1, maximum: 365 },
+        start_on: { type: 'string', description: 'YYYY-MM-DD' },
+        anchor_on: { type: 'string', description: 'YYYY-MM-DD' },
+        end_on: { type: ['string', 'null'], description: 'YYYY-MM-DD or null' },
+        weekdays: {
+          type: ['array', 'null'],
+          items: { type: 'integer', minimum: 1, maximum: 7 },
+        },
+        day_of_month: { type: ['integer', 'null'], minimum: 1, maximum: 31 },
+        month_of_year: { type: ['integer', 'null'], minimum: 1, maximum: 12 },
+        month_end_policy: { type: 'string', enum: ['clamp', 'last_day', 'skip'] },
+        timezone: { type: 'string' },
+        local_run_time: { type: 'string', description: 'HH:MM:SS' },
+        max_occurrences: { type: ['integer', 'null'], minimum: 1 },
+        due_days: { type: 'integer', minimum: 0, maximum: 3650 },
+        delivery_mode: { type: 'string', enum: ['draft', 'auto_send'] },
+        pricing_mode: { type: 'string', enum: ['fixed', 'catalog_at_generation'] },
+        catch_up_policy: { type: 'string', enum: ['skip', 'latest', 'all'] },
+        max_catch_up_runs: { type: 'integer', minimum: 1, maximum: 12 },
+        purchase_order_number: { type: ['string', 'null'] },
+        payment_terms: { type: ['string', 'null'] },
+        notes: { type: ['string', 'null'] },
+        internal_notes: { type: ['string', 'null'] },
+        recipients: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              contact_id: { type: 'string', format: 'uuid' },
+              is_billing: { type: 'boolean' },
+            },
+            required: ['contact_id'],
+            additionalProperties: false,
+          },
+        },
+        lines: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              product_id: { type: ['string', 'null'], format: 'uuid' },
+              description_template: { type: 'string', minLength: 1, maxLength: 200 },
+              description: { type: 'string', minLength: 1, maxLength: 200 },
+              quantity: { type: 'number' },
+              unit_price_cents: { type: 'integer', minimum: 0 },
+              discount_percent: { type: 'number', minimum: 0, maximum: 100 },
+              tax_rate_percent: { type: 'number', minimum: 0, maximum: 100 },
+              position: { type: 'integer', minimum: 0 },
+              active: { type: 'boolean' },
+            },
+            required: ['quantity'],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ['id', 'version'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'activate_recurring_invoice',
+    description:
+      'Activate a draft recurring invoice schedule so it begins generating invoices on schedule. Requires version for If-Match.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', format: 'uuid' },
+        version: { type: 'integer', minimum: 1 },
+        idempotency_key: { type: 'string' },
+      },
+      required: ['id', 'version'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'pause_recurring_invoice',
+    description: 'Pause an active recurring invoice schedule. Requires version for If-Match.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', format: 'uuid' },
+        version: { type: 'integer', minimum: 1 },
+        idempotency_key: { type: 'string' },
+      },
+      required: ['id', 'version'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'resume_recurring_invoice',
+    description: 'Resume a paused recurring invoice schedule. Requires version for If-Match.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', format: 'uuid' },
+        version: { type: 'integer', minimum: 1 },
+        idempotency_key: { type: 'string' },
+      },
+      required: ['id', 'version'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'cancel_recurring_invoice',
+    description:
+      'Permanently cancel a recurring invoice schedule. Requires version for If-Match.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', format: 'uuid' },
+        version: { type: 'integer', minimum: 1 },
+        idempotency_key: { type: 'string' },
+      },
+      required: ['id', 'version'],
       additionalProperties: false,
     },
   },
@@ -1189,6 +1406,62 @@ export async function callExtendedTool(
       const path = `/api/v1/recurring-invoice-schedules/${id}`
       const response = await handleRecurringInvoices(
         syntheticRequest('GET', path),
+        db,
+        path,
+        orgId,
+        requestId,
+      )
+      return await toolResultFromHttp(response)
+    }
+
+    case 'create_recurring_invoice': {
+      if (role === 'billing' || role === 'readonly') {
+        throw new ApiError(403, 'FORBIDDEN', 'This membership cannot modify recurring schedules')
+      }
+      const response = await handleRecurringInvoices(
+        syntheticRequest('POST', '/api/v1/recurring-invoice-schedules', args),
+        db,
+        '/api/v1/recurring-invoice-schedules',
+        orgId,
+        requestId,
+      )
+      return await toolResultFromHttp(response)
+    }
+
+    case 'update_recurring_invoice': {
+      if (role === 'billing' || role === 'readonly') {
+        throw new ApiError(403, 'FORBIDDEN', 'This membership cannot modify recurring schedules')
+      }
+      const id = parseUuid(requireString(args, 'id'), 'id')
+      const version = requireVersion(args)
+      const { id: _id, version: _version, ...patch } = args
+      const path = `/api/v1/recurring-invoice-schedules/${id}`
+      const response = await handleRecurringInvoices(
+        syntheticRequest('PATCH', path, patch, { 'if-match': `"${version}"` }),
+        db,
+        path,
+        orgId,
+        requestId,
+      )
+      return await toolResultFromHttp(response)
+    }
+
+    case 'activate_recurring_invoice':
+    case 'pause_recurring_invoice':
+    case 'resume_recurring_invoice':
+    case 'cancel_recurring_invoice': {
+      if (role === 'billing' || role === 'readonly') {
+        throw new ApiError(403, 'FORBIDDEN', 'This membership cannot modify recurring schedules')
+      }
+      const command = toolName.replace('_recurring_invoice', '')
+      const id = parseUuid(requireString(args, 'id'), 'id')
+      const version = requireVersion(args)
+      const path = `/api/v1/recurring-invoice-schedules/${id}/${command}`
+      const response = await handleRecurringInvoices(
+        syntheticRequest('POST', path, {}, {
+          'if-match': `"${version}"`,
+          'idempotency-key': resolveIdempotencyKey(args),
+        }),
         db,
         path,
         orgId,
