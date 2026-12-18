@@ -87,6 +87,8 @@ describe('assistant catalog & policy', () => {
 	it('produces human-friendly labels for known and fallback tools', () => {
 		expect(labelForTool('send_invoice')).toBe('Email & send invoice');
 		expect(labelForTool('search_crm')).toBe('Search workspace');
+		expect(labelForTool('list_documents')).toBe('List documents');
+		expect(labelForTool('read_document')).toBe('Read document');
 		expect(labelForTool('custom_future_tool')).toBe('Custom Future Tool');
 	});
 

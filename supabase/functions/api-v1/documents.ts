@@ -1,5 +1,10 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import type { Database, Json } from '../_shared/database.ts'
+import {
+  extractDocumentText,
+  MAX_DOCUMENT_EXTRACT_BYTES,
+  sliceExtractedText,
+} from './document-text.ts'
 import { ApiError, etag, jsonBody, jsonResponse, parseUuid, parseVersion } from './http.ts'
 
 const ENTITY_TYPES = new Set([
@@ -445,11 +450,80 @@ function wantsInlineDocumentDownload(req: Request): boolean {
   return value === '1' || value === 'true'
 }
 
+async function loadDocumentLinks(
+  db: DatabaseClient,
+  orgId: string,
+  documentIds: string[],
+): Promise<
+  Map<
+    string,
+    Array<{
+      entity_type: string
+      entity_id: string
+      folder_id: string | null
+      folder_name: string | null
+    }>
+  >
+> {
+  const result = new Map<
+    string,
+    Array<{
+      entity_type: string
+      entity_id: string
+      folder_id: string | null
+      folder_name: string | null
+    }>
+  >()
+  if (documentIds.length === 0) return result
+
+  const { data: links } = await db
+    .from('document_links')
+    .select('document_id,entity_type,entity_id,folder_id')
+    .eq('org_id', orgId)
+    .in('document_id', documentIds)
+    .is('deleted_at', null)
+
+  if (!links?.length) return result
+
+  const folderIds = Array.from(
+    new Set(
+      links
+        .map((l) => l.folder_id)
+        .filter((id): id is string => typeof id === 'string' && id.length > 0),
+    ),
+  )
+  const folderNames = new Map<string, string>()
+  if (folderIds.length > 0) {
+    const { data: folders } = await db
+      .from('document_folders')
+      .select('id,name')
+      .eq('org_id', orgId)
+      .in('id', folderIds)
+      .is('deleted_at', null)
+    for (const f of folders ?? []) {
+      folderNames.set(f.id, f.name)
+    }
+  }
+
+  for (const link of links) {
+    const list = result.get(link.document_id) ?? []
+    list.push({
+      entity_type: link.entity_type,
+      entity_id: link.entity_id,
+      folder_id: link.folder_id,
+      folder_name: link.folder_id ? (folderNames.get(link.folder_id) ?? null) : null,
+    })
+    result.set(link.document_id, list)
+  }
+  return result
+}
+
 async function downloadDocument(
   req: Request,
   db: DatabaseClient,
   orgId: string,
   documentId: string,
+  role: MembershipRole,
   requestId: string,
 ): Promise<Response> {
   const { data: doc, error } = await db
@@ -465,6 +539,13 @@ async function downloadDocument(
   }
   if (!doc || doc.deleted_at) {
     throw new ApiError(404, 'NOT_FOUND', 'Document not found')
+  }
+  if (role === 'billing') {
+    const linksMap = await loadDocumentLinks(db, orgId, [doc.id])
+    const links = linksMap.get(doc.id) ?? []
+    if (!links.some((l) => BILLING_DOCUMENT_ENTITY_TYPES.has(l.entity_type))) {
+      throw new ApiError(404, 'NOT_FOUND', 'Document not found')
+    }
   }
   if (doc.status !== 'ready') {
     throw new ApiError(409, 'CONFLICT', 'Document is not ready for download')
@@ -792,7 +873,9 @@ export function handleDocuments(
 
     if (action === 'download') {
       assertCanReadDocuments(role)
-      if (req.method === 'GET') return downloadDocument(req, db, orgId, documentId, requestId)
+      if (req.method === 'GET') {
+        return downloadDocument(req, db, orgId, documentId, role, requestId)
+      }
       throw new ApiError(405, 'METHOD_NOT_ALLOWED', 'Method not allowed')
     }
 
@@ -825,4 +908,227 @@ export function handleDocuments(
   }
 
   throw new ApiError(404, 'NOT_FOUND', 'Route not found')
+}
+
+export async function listDocumentsForMcp(
+  db: DatabaseClient,
+  orgId: string,
+  role: MembershipRole,
+  options: {
+    query?: string
+    entityType?: string
+    entityId?: string
+    category?: string
+    limit?: number
+  },
+  requestId: string,
+): Promise<{
+  data: Array<{
+    id: string
+    name: string
+    category: string
+    mime_type: string
+    size_bytes: number
+    notes: string | null
+    status: string
+    created_at: string
+    updated_at: string
+    version: number
+    links: Array<{
+      entity_type: string
+      entity_id: string
+      folder_id: string | null
+      folder_name: string | null
+    }>
+  }>
+}> {
+  if (options.entityType) {
+    parseDocumentEntityType(options.entityType)
+    assertCanReadDocuments(role, options.entityType)
+  } else {
+    assertCanReadDocuments(role)
+  }
+
+  if (options.category && !CATEGORIES.has(options.category)) {
+    throw new ApiError(422, 'VALIDATION_ERROR', 'category is invalid', {
+      category: 'Must be a valid document category',
+    })
+  }
+
+  const limit = typeof options.limit === 'number' && Number.isInteger(options.limit)
+    ? Math.max(1, Math.min(100, options.limit))
+    : 50
+
+  // Resolve document ID constraints from entity_type / entity_id / billing scope
+  let constrainedDocIds: string[] | null = null
+  const needLinkFilter = Boolean(options.entityType || options.entityId || role === 'billing')
+  if (needLinkFilter) {
+    let linkQuery = db
+      .from('document_links')
+      .select('document_id')
+      .eq('org_id', orgId)
+      .is('deleted_at', null)
+
+    if (role === 'billing') {
+      linkQuery = linkQuery.in('entity_type', Array.from(BILLING_DOCUMENT_ENTITY_TYPES))
+    }
+    if (options.entityType) {
+      linkQuery = linkQuery.eq('entity_type', options.entityType)
+      if (options.entityType === 'organisation' && !options.entityId) {
+        linkQuery = linkQuery.eq('entity_id', orgId)
+      }
+    }
+    if (options.entityId) {
+      linkQuery = linkQuery.eq('entity_id', parseUuid(options.entityId, 'entity_id'))
+    }
+
+    const { data: matchedLinks, error: linkErr } = await linkQuery.limit(500)
+    if (linkErr) {
+      console.error('Document link lookup failed', { request_id: requestId, code: linkErr.code })
+      throw new ApiError(500, 'INTERNAL_ERROR', 'Document lookup failed')
+    }
+    constrainedDocIds = Array.from(new Set((matchedLinks ?? []).map((l) => l.document_id)))
+    if (constrainedDocIds.length === 0) {
+      return { data: [] }
+    }
+  }
+
+  let docQuery = db
+    .from('documents')
+    .select('id,name,category,mime_type,size_bytes,notes,status,created_at,updated_at,version')
+    .eq('org_id', orgId)
+    .eq('status', 'ready')
+    .is('deleted_at', null)
+
+  if (constrainedDocIds) {
+    docQuery = docQuery.in('id', constrainedDocIds)
+  }
+  if (options.category) {
+    docQuery = docQuery.eq('category', options.category)
+  }
+  if (options.query) {
+    const cleaned = options.query.replace(/[%_,()\\]/g, ' ').replace(/\s+/g, ' ').trim()
+    if (cleaned) {
+      const pattern = `%${cleaned}%`
+      docQuery = docQuery.or(`name.ilike.${pattern},notes.ilike.${pattern}`)
+    }
+  }
+
+  const { data: docs, error: docErr } = await docQuery
+    .order('updated_at', { ascending: false })
+    .limit(limit)
+
+  if (docErr) {
+    console.error('Document list failed', { request_id: requestId, code: docErr.code })
+    throw new ApiError(500, 'INTERNAL_ERROR', 'Document lookup failed')
+  }
+
+  const docIds = (docs ?? []).map((d) => d.id)
+  const linksByDoc = await loadDocumentLinks(db, orgId, docIds)
+
+  return {
+    data: (docs ?? []).map((d) => ({
+      ...d,
+      links: (linksByDoc.get(d.id) ?? []).filter(
+        (l) => role !== 'billing' || BILLING_DOCUMENT_ENTITY_TYPES.has(l.entity_type),
+      ),
+    })),
+  }
+}
+
+export async function readDocumentForMcp(
+  db: DatabaseClient,
+  orgId: string,
+  role: MembershipRole,
+  documentId: string,
+  options: { offset?: number; maxChars?: number },
+  requestId: string,
+): Promise<Record<string, unknown>> {
+  assertCanReadDocuments(role)
+
+  const { data: doc, error } = await db
+    .from('documents')
+    .select(
+      'id,org_id,bucket,storage_path,status,deleted_at,version,name,category,mime_type,size_bytes,notes,created_at,updated_at',
+    )
+    .eq('org_id', orgId)
+    .eq('id', documentId)
+    .maybeSingle()
+
+  if (error) {
+    console.error('Document lookup failed', { request_id: requestId, code: error.code })
+    throw new ApiError(500, 'INTERNAL_ERROR', 'Document lookup failed')
+  }
+  if (!doc || doc.deleted_at) {
+    throw new ApiError(404, 'NOT_FOUND', 'Document not found')
+  }
+
+  const linksMap = await loadDocumentLinks(db, orgId, [doc.id])
+  const allLinks = linksMap.get(doc.id) ?? []
+  if (role === 'billing' && !allLinks.some((l) => BILLING_DOCUMENT_ENTITY_TYPES.has(l.entity_type))) {
+    throw new ApiError(404, 'NOT_FOUND', 'Document not found')
+  }
+  const visibleLinks = role === 'billing'
+    ? allLinks.filter((l) => BILLING_DOCUMENT_ENTITY_TYPES.has(l.entity_type))
+    : allLinks
+
+  if (doc.status !== 'ready') {
+    throw new ApiError(409, 'CONFLICT', 'Document is not ready for reading')
+  }
+
+  const documentMeta = {
+    id: doc.id,
+    name: doc.name,
+    category: doc.category,
+    mime_type: doc.mime_type,
+    size_bytes: doc.size_bytes,
+    notes: doc.notes,
+    created_at: doc.created_at,
+    updated_at: doc.updated_at,
+    version: doc.version,
+  }
+
+  if (doc.size_bytes > MAX_DOCUMENT_EXTRACT_BYTES) {
+    return {
+      document: documentMeta,
+      links: visibleLinks,
+      extraction_status: 'unsupported_format',
+      warning:
+        `Document is ${(doc.size_bytes / (1024 * 1024)).toFixed(1)} MB, which exceeds the ${
+          MAX_DOCUMENT_EXTRACT_BYTES / (1024 * 1024)
+        } MB limit for in-assistant text extraction.`,
+      total_chars: 0,
+      offset: 0,
+      returned_chars: 0,
+      truncated: false,
+      next_offset: null,
+      text: '',
+    }
+  }
+
+  const admin = serviceRoleClient()
+  const { data: blob, error: storageError } = await admin.storage
+    .from(doc.bucket)
+    .download(doc.storage_path)
+
+  if (storageError || !blob) {
+    console.error('Document storage download failed', {
+      request_id: requestId,
+      message: storageError?.message,
+    })
+    throw new ApiError(500, 'INTERNAL_ERROR', 'Could not download document from storage')
+  }
+
+  const bytes = new Uint8Array(await blob.arrayBuffer())
+  const extracted = await extractDocumentText(bytes, doc.mime_type, doc.name)
+  const sliced = sliceExtractedText(extracted.text, options.offset, options.maxChars)
+
+  return {
+    document: documentMeta,
+    links: visibleLinks,
+    extraction_status: extracted.status,
+    ...(extracted.page_count !== undefined ? { page_count: extracted.page_count } : {}),
+    ...(extracted.warning ? { warning: extracted.warning } : {}),
+    ...sliced,
+  }
 }

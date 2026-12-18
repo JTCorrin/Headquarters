@@ -1,7 +1,7 @@
 -- Third-party invoice copy settings + Accountant/Billing role hardening & private AI thread isolation.
 
 begin;
-select plan(20);
+select plan(23);
 
 select has_column('public', 'org_invoice_email_accounts', 'copy_enabled', 'copy_enabled column exists');
 select has_column('public', 'org_invoice_email_accounts', 'copy_recipients', 'copy_recipients column exists');
@@ -24,6 +24,24 @@ select ok(
     'execute'
   ),
   'service_role can call record_invoice_copy_email_audit'
+);
+
+select ok(
+  has_function_privilege(
+    'authenticated',
+    'private.document_is_financial_attachment(uuid, uuid)',
+    'execute'
+  ),
+  'authenticated can evaluate private.document_is_financial_attachment in documents RLS'
+);
+
+select ok(
+  has_function_privilege(
+    'service_role',
+    'public.browse_entity_documents(uuid, text, uuid, uuid)',
+    'execute'
+  ),
+  'service_role can call browse_entity_documents for API-key MCP'
 );
 
 create temporary table _acc_fixture (
@@ -319,6 +337,12 @@ select is(
   (select count(*)::integer from public.assistant_threads where org_id = (select org_id from _acc_fixture)),
   1,
   'owner sees only their own assistant threads and not the accountant threads'
+);
+
+select is(
+  (select count(*)::integer from public.documents where org_id = (select org_id from _acc_fixture)),
+  2,
+  'owner can directly select all org documents via RLS without 42501'
 );
 
 reset role;

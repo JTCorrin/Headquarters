@@ -31,7 +31,9 @@ Deno.test('filterToolsForAuth restricts billing members to financial read tools'
   assert(names.has('get_dashboard_summary'))
   assert(names.has('list_invoices'))
   assert(names.has('list_bills'))
+  assert(names.has('list_documents'))
   assert(names.has('list_entity_documents'))
+  assert(names.has('read_document'))
   assertEquals(names.has('list_org_members'), false)
   assertEquals(names.has('list_leads'), false)
   assertEquals(names.has('create_invoice'), false)
@@ -48,6 +50,9 @@ Deno.test('filterToolsForAuth hides user-only notes/inbox tools from api_key act
   assertEquals(apiKeyTools.has('list_my_emails'), false)
   assert(apiKeyTools.has('search_crm'))
   assert(apiKeyTools.has('get_dashboard_summary'))
+  assert(apiKeyTools.has('list_documents'))
+  assert(apiKeyTools.has('list_entity_documents'))
+  assert(apiKeyTools.has('read_document'))
 
   const userTools = new Set(
     filterToolsForAuth(listMcpTools(), fakeAuth('owner', 'user')).map((t) => t.name),
@@ -61,4 +66,30 @@ Deno.test('filterToolsForAuth hides user-only notes/inbox tools from api_key act
   assert(userTools.has('pause_recurring_invoice'))
   assert(userTools.has('resume_recurring_invoice'))
   assert(userTools.has('cancel_recurring_invoice'))
+})
+
+Deno.test('document MCP tools expose organisation browsing, reading, and search_crm documents', () => {
+  const tools = new Map(listMcpTools().map((t) => [t.name, t]))
+
+  const searchSchema = tools.get('search_crm')?.inputSchema as {
+    properties?: { types?: { items?: { enum?: string[] } } }
+  }
+  assert(searchSchema?.properties?.types?.items?.enum?.includes('documents'))
+
+  const browseSchema = tools.get('list_entity_documents')?.inputSchema as {
+    properties?: {
+      entity_type?: { enum?: string[] }
+      folder_id?: unknown
+    }
+    required?: string[]
+  }
+  assert(browseSchema?.properties?.entity_type?.enum?.includes('organisation'))
+  assert(browseSchema?.properties?.entity_type?.enum?.includes('meeting'))
+  assert(browseSchema?.properties?.folder_id !== undefined)
+  assertEquals(browseSchema?.required, ['entity_type'])
+
+  const readTool = tools.get('read_document')
+  assert(readTool !== undefined)
+  assertEquals(isWriteMcpTool('list_documents'), false)
+  assertEquals(isWriteMcpTool('read_document'), false)
 })

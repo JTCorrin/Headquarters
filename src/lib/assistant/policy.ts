@@ -258,7 +258,9 @@ const TOOL_LABELS: Record<string, string> = {
 	update_campaign: 'Update campaign',
 	launch_campaign: 'Launch campaign',
 	cancel_campaign: 'Cancel campaign',
-	list_entity_documents: 'List entity documents',
+	list_documents: 'List documents',
+	list_entity_documents: 'Browse entity documents',
+	read_document: 'Read document',
 	list_playbooks: 'List playbooks',
 	get_playbook: 'Get playbook',
 	list_notifications: 'Check notifications'

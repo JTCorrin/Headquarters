@@ -7,7 +7,7 @@ import {
 import { generateOutboundMessageId, sendSmtpMail, SmtpSendError } from '../_shared/smtp-outbound.ts'
 import { handleBills } from './bills.ts'
 import { handleDashboardSummary } from './dashboard.ts'
-import { handleDocuments } from './documents.ts'
+import { handleDocuments, listDocumentsForMcp, readDocumentForMcp } from './documents.ts'
 import { composeEntityEmailMessage, handleEmailMessages } from './email-messages.ts'
 import { ApiError, parseLimit, parseUuid } from './http.ts'
 import { handleLeads } from './leads.ts'
@@ -72,7 +72,9 @@ const BILLING_ALLOWED_TOOLS = new Set([
   'get_product_category',
   'list_recurring_invoices',
   'get_recurring_invoice',
+  'list_documents',
   'list_entity_documents',
+  'read_document',
   'list_org_timeline',
   'list_entity_timeline',
   'send_agent_email',
@@ -129,7 +131,7 @@ export const EXTENDED_TOOLS: McpToolDef[] = [
   {
     name: 'search_crm',
     description:
-      'Search across contacts, clients, leads, projects, tasks, invoices, quotes, bills, vendors, products, meetings, and notes by keyword. Always prefer this first to resolve names, emails, or document numbers into IDs.',
+      'Search across contacts, clients, leads, projects, tasks, invoices, quotes, bills, vendors, products, meetings, documents, and notes by keyword. Always prefer this first to resolve names, emails, or document titles/numbers into IDs.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -150,6 +152,7 @@ export const EXTENDED_TOOLS: McpToolDef[] = [
               'vendors',
               'products',
               'meetings',
+              'documents',
               'notes',
             ],
           },
@@ -804,18 +807,93 @@ export const EXTENDED_TOOLS: McpToolDef[] = [
     },
   },
   {
+    name: 'list_documents',
+    description:
+      'List uploaded documents across the organisation (both the main /documents workspace and files attached to clients, contacts, leads, meetings, or bills), with optional filters by keyword, entity_type, entity_id, or category.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: {
+          type: 'string',
+          description: 'Optional keyword to match against document names and notes.',
+        },
+        entity_type: {
+          type: 'string',
+          enum: ['organisation', 'client', 'contact', 'lead', 'meeting', 'bill'],
+          description:
+            'Optional entity scope filter (use "organisation" for the main /documents workspace).',
+        },
+        entity_id: {
+          type: 'string',
+          format: 'uuid',
+          description: 'Optional entity UUID (omitted automatically when entity_type is "organisation").',
+        },
+        category: {
+          type: 'string',
+          enum: ['contract', 'proposal', 'invoice', 'receipt', 'transcript', 'recording', 'other'],
+          description: 'Optional document category filter.',
+        },
+        limit: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 100,
+          description: 'Maximum number of documents to return (default 50).',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'list_entity_documents',
-    description: 'List documents attached to a contact, lead, client, quote, invoice, bill, or project.',
+    description:
+      'Browse folders and documents attached to the organisation library (entity_type="organisation", entity_id optional) or to a client, contact, lead, meeting, or bill. Pass folder_id to inspect a subfolder.',
     inputSchema: {
       type: 'object',
       properties: {
         entity_type: {
           type: 'string',
-          enum: ['contact', 'lead', 'client', 'quote', 'invoice', 'bill', 'project'],
+          enum: ['organisation', 'client', 'contact', 'lead', 'meeting', 'bill'],
         },
-        entity_id: { type: 'string', format: 'uuid' },
+        entity_id: {
+          type: 'string',
+          format: 'uuid',
+          description: 'Entity UUID. Optional when entity_type is "organisation" (defaults to the active organisation).',
+        },
+        folder_id: {
+          type: 'string',
+          format: 'uuid',
+          description: 'Optional subfolder UUID to browse inside.',
+        },
       },
-      required: ['entity_type', 'entity_id'],
+      required: ['entity_type'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'read_document',
+    description:
+      'Read the extracted text content and metadata of an uploaded document by ID (supports PDF, DOCX, XLSX, PPTX, ODT/ODS/ODP, RTF, TXT, CSV, VTT, EML) so you can inspect and answer questions about it. For long documents, pass offset from next_offset.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: {
+          type: 'string',
+          format: 'uuid',
+          description: 'Document UUID (from list_documents, list_entity_documents, or search_crm).',
+        },
+        offset: {
+          type: 'integer',
+          minimum: 0,
+          description: 'Optional character offset for paginating long documents (default 0).',
+        },
+        max_chars: {
+          type: 'integer',
+          minimum: 500,
+          maximum: 30000,
+          description: 'Maximum characters to return per call (default 20000, max 30000).',
+        },
+      },
+      required: ['id'],
       additionalProperties: false,
     },
   },
@@ -966,7 +1044,7 @@ async function runSearchCrm(
   const isBilling = auth.membership.role === 'billing'
   const allowedByRole = new Set<string>(
     isBilling
-      ? ['clients', 'vendors', 'invoices', 'bills', 'products']
+      ? ['clients', 'vendors', 'invoices', 'bills', 'products', 'documents']
       : [
         'contacts',
         'clients',
@@ -979,6 +1057,7 @@ async function runSearchCrm(
         'vendors',
         'products',
         'meetings',
+        'documents',
         ...(auth.actorType === 'user' ? ['notes'] : []),
       ],
   )
@@ -1115,6 +1194,17 @@ async function runSearchCrm(
             .or(`title.ilike.${pattern},location.ilike.${pattern}`)
             .limit(perType)
           if (data?.length) results.meetings = data
+          break
+        }
+        case 'documents': {
+          const matched = await listDocumentsForMcp(
+            db,
+            orgId,
+            auth.membership.role,
+            { query: cleaned, limit: perType },
+            'search_crm',
+          ).catch(() => ({ data: [] }))
+          if (matched.data.length) results.documents = matched.data
           break
         }
         case 'notes': {
@@ -1861,19 +1951,60 @@ export async function callExtendedTool(
       })
     }
 
+    case 'list_documents': {
+      const payload = await listDocumentsForMcp(
+        db,
+        orgId,
+        role,
+        {
+          query: typeof args.query === 'string' ? args.query : undefined,
+          entityType: typeof args.entity_type === 'string' ? args.entity_type : undefined,
+          entityId: typeof args.entity_id === 'string' ? args.entity_id : undefined,
+          category: typeof args.category === 'string' ? args.category : undefined,
+          limit: typeof args.limit === 'number' ? args.limit : undefined,
+        },
+        requestId,
+      )
+      return toolSuccess(payload)
+    }
+
     case 'list_entity_documents': {
       const entityType = requireString(args, 'entity_type')
-      const entityId = parseUuid(requireString(args, 'entity_id'), 'entity_id')
-      const path = `/api/v1/entities/${entityType}/${entityId}/documents`
+      const rawEntityId = typeof args.entity_id === 'string' && args.entity_id.trim()
+        ? args.entity_id.trim()
+        : entityType === 'organisation'
+        ? orgId
+        : ''
+      const entityId = parseUuid(rawEntityId || null, 'entity_id')
+      const folderQuery = typeof args.folder_id === 'string' && args.folder_id.trim()
+        ? `?folder_id=${encodeURIComponent(parseUuid(args.folder_id.trim(), 'folder_id'))}`
+        : ''
+      const basePath = `/api/v1/entities/${entityType}/${entityId}/documents`
       const response = await handleDocuments(
-        syntheticRequest('GET', path),
+        syntheticRequest('GET', `${basePath}${folderQuery}`),
         db,
-        path,
+        basePath,
         orgId,
         role,
         requestId,
       )
       return await toolResultFromHttp(response)
+    }
+
+    case 'read_document': {
+      const id = parseUuid(requireString(args, 'id'), 'id')
+      const payload = await readDocumentForMcp(
+        db,
+        orgId,
+        role,
+        id,
+        {
+          offset: typeof args.offset === 'number' ? args.offset : undefined,
+          maxChars: typeof args.max_chars === 'number' ? args.max_chars : undefined,
+        },
+        requestId,
+      )
+      return toolSuccess(payload)
     }
 
     case 'list_playbooks': {
