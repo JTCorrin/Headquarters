@@ -328,22 +328,16 @@ export function buildMoneyDocumentDef(input: MoneyDocumentInput): TDocumentDefin
 					}
 				]
 			},
-			...(notes
+			...(notes?.trim()
 				? ([
 						{
 							text: 'Notes',
 							style: 'label',
 							margin: [0, 28, 0, 4] as [number, number, number, number]
 						},
-						{ text: notes, style: 'muted' }
+						{ text: notes.trim(), style: 'muted' }
 					] satisfies Content[])
-				: ([
-						{
-							text: 'Live preview — edits to the form and lines update this document.',
-							style: 'muted',
-							margin: [0, 28, 0, 0] as [number, number, number, number]
-						}
-					] satisfies Content[]))
+				: [])
 		],
 		styles: {
 			org: { fontSize: 12, bold: true, color: '#18181b' },

@@ -166,4 +166,22 @@ describe('buildMoneyDocumentDef', () => {
 		expect(content).toContain('Corrin Data');
 		expect(content).toContain('QUOTE');
 	});
+
+	it('omits any live preview placeholder when notes are empty', () => {
+		const def = buildMoneyDocumentDef({
+			kind: 'invoice',
+			orgName: 'Corrin',
+			partyLabel: 'Bill to',
+			partyName: 'Northwind',
+			documentNumber: 'INV-0005',
+			currency: 'GBP',
+			status: 'sent',
+			lines: [],
+			notes: '   '
+		});
+
+		const content = JSON.stringify(def.content);
+		expect(content).not.toMatch(/live preview/i);
+		expect(content).not.toContain('"Notes"');
+	});
 });
