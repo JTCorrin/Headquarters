@@ -52,7 +52,10 @@ const MUTATING_PREFIXES = [
 	'add_',
 	'convert_',
 	'compose_',
-	'reply_'
+	'reply_',
+	'upload_',
+	'finalize_',
+	'move_'
 ];
 
 export function requiresToolApproval(toolName: string): boolean {
@@ -261,9 +264,19 @@ const TOOL_LABELS: Record<string, string> = {
 	list_documents: 'List documents',
 	list_entity_documents: 'Browse entity documents',
 	read_document: 'Read document',
+	create_document_folder: 'Create document folder',
+	upload_document: 'Upload document',
+	create_document_upload_url: 'Prepare large document upload',
+	finalize_document_upload: 'Finalize document upload',
+	move_document: 'Move document',
 	list_playbooks: 'List playbooks',
 	get_playbook: 'Get playbook',
-	list_notifications: 'Check notifications'
+	list_notifications: 'Check notifications',
+	list_assistant_jobs: 'List scheduled jobs',
+	get_assistant_job: 'Get scheduled job',
+	create_assistant_job: 'Schedule assistant job',
+	update_assistant_job: 'Update scheduled job',
+	delete_assistant_job: 'Delete scheduled job'
 };
 
 export function labelForTool(toolName: string): string {

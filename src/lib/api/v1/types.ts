@@ -2790,3 +2790,123 @@ export interface ApiAssistantMessageRecord {
 export interface ApiAssistantThreadDetail extends ApiAssistantThread {
 	messages: ApiAssistantMessageRecord[];
 }
+
+export type ApiAssistantJobScheduleType = 'once' | 'recurring';
+export type ApiAssistantJobStatus = 'active' | 'paused' | 'completed' | 'cancelled';
+export type ApiAssistantJobFrequency = 'hourly' | 'daily' | 'weekly' | 'monthly' | 'yearly';
+export type ApiAssistantJobDeliveryChannel = 'auto' | 'in_app' | 'email' | 'both';
+export type ApiAssistantJobThreadMode = 'reuse_thread' | 'new_thread';
+export type ApiAssistantJobRunStatus = 'running' | 'completed' | 'failed' | 'skipped';
+
+export interface ApiAssistantScheduledJob {
+	id: string;
+	org_id: string;
+	owner_membership_id: string;
+	created_at: string;
+	updated_at: string;
+	version: number;
+	name: string;
+	prompt: string;
+	schedule_type: ApiAssistantJobScheduleType;
+	status: ApiAssistantJobStatus;
+	run_at: string | null;
+	frequency: ApiAssistantJobFrequency | null;
+	interval_count: number;
+	weekdays: number[] | null;
+	day_of_month: number | null;
+	month_of_year: number | null;
+	month_end_policy: 'clamp' | 'last_day' | 'skip';
+	local_run_time: string;
+	timezone: string;
+	start_on: string | null;
+	anchor_on: string | null;
+	end_on: string | null;
+	max_occurrences: number | null;
+	delivery_channel: ApiAssistantJobDeliveryChannel;
+	thread_mode: ApiAssistantJobThreadMode;
+	assistant_thread_id: string | null;
+	next_run_at: string | null;
+	last_run_at: string | null;
+	last_run_status: ApiAssistantJobRunStatus | null;
+	last_error_message: string | null;
+	run_count: number;
+	consecutive_failures: number;
+	paused_at: string | null;
+	completed_at: string | null;
+	cancelled_at: string | null;
+}
+
+export interface ApiAssistantJobRun {
+	id: string;
+	org_id: string;
+	job_id: string;
+	occurrence_key: string;
+	trigger: 'scheduled' | 'manual';
+	scheduled_for: string | null;
+	started_at: string;
+	completed_at: string | null;
+	status: ApiAssistantJobRunStatus;
+	summary_preview: string | null;
+	assistant_thread_id: string | null;
+	assistant_message_id: string | null;
+	tool_calls_used: string[];
+	blocked_tools: string[];
+	in_app_notified: boolean;
+	email_sent: boolean;
+	email_run_id: string | null;
+	delivery_warning: string | null;
+	error_code: string | null;
+	error_message: string | null;
+	created_at: string;
+}
+
+export interface ApiAssistantJobDetail extends ApiAssistantScheduledJob {
+	runs: ApiAssistantJobRun[];
+}
+
+export interface ApiAssistantJobListMeta {
+	agent_email_active: boolean;
+	agent_email_address: string | null;
+}
+
+export interface ApiAssistantJobListResponse {
+	data: ApiAssistantScheduledJob[];
+	meta: ApiAssistantJobListMeta;
+}
+
+export interface ApiAssistantJobCreateBody {
+	name: string;
+	prompt: string;
+	schedule_type: ApiAssistantJobScheduleType;
+	run_at?: string | null;
+	frequency?: ApiAssistantJobFrequency | null;
+	interval_count?: number;
+	weekdays?: number[] | null;
+	day_of_month?: number | null;
+	month_of_year?: number | null;
+	month_end_policy?: 'clamp' | 'last_day' | 'skip';
+	local_run_time?: string;
+	timezone?: string;
+	start_on?: string | null;
+	end_on?: string | null;
+	max_occurrences?: number | null;
+	delivery_channel?: ApiAssistantJobDeliveryChannel;
+	thread_mode?: ApiAssistantJobThreadMode;
+}
+
+export interface ApiAssistantJobUpdateBody extends Partial<ApiAssistantJobCreateBody> {
+	status?: 'active' | 'paused' | 'cancelled';
+}
+
+export interface ApiAssistantJobRunResult {
+	run_id: string;
+	job_id: string;
+	org_id: string;
+	status: 'completed' | 'failed' | 'skipped';
+	assistant_thread_id: string | null;
+	in_app_notified: boolean;
+	email_sent: boolean;
+	delivery_warning: string | null;
+	error_code: string | null;
+	error_message: string | null;
+}

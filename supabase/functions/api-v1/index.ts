@@ -58,6 +58,7 @@ import {
   handleAssistantThreads,
   handleInternalAiCredentials,
 } from './assistant.ts'
+import { handleAssistantJobs } from './assistant-jobs.ts'
 import { handleOrgTimelineEvents, handleTimelineEvents } from './timeline-events.ts'
 import { buildApiV1CorsHeaders, resolveApiKeyOrgId } from './org-context.ts'
 
@@ -378,6 +379,24 @@ async function routeOrgScoped(
       orgId,
       membership.id,
       requireUserId(userId),
+      requestId,
+    )
+  }
+
+  if (
+    path === '/api/v1/assistant/jobs' ||
+    path.startsWith('/api/v1/assistant/jobs/')
+  ) {
+    if (actorType !== 'user') {
+      throw new ApiError(403, 'FORBIDDEN', 'API keys cannot access scheduled assistant jobs')
+    }
+    return await handleAssistantJobs(
+      req,
+      db,
+      path,
+      orgId,
+      membership.role,
+      membership.id,
       requestId,
     )
   }

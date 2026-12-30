@@ -23,6 +23,13 @@ import type {
 	ApiAssistantMessageRecord,
 	ApiAssistantThread,
 	ApiAssistantThreadDetail,
+	ApiAssistantJobCreateBody,
+	ApiAssistantJobDetail,
+	ApiAssistantJobListResponse,
+	ApiAssistantJobRunResult,
+	ApiAssistantJobStatus,
+	ApiAssistantJobUpdateBody,
+	ApiAssistantScheduledJob,
 	ApiTimelineEntityType,
 	ApiTimelineEvent,
 	ApiTimelineEventCreateBody,
@@ -942,4 +949,25 @@ export interface AssistantThreadsEndpoints {
 		title?: string,
 		signal?: AbortSignal
 	): Promise<{ saved: number }>;
+}
+
+export interface AssistantJobsEndpoints {
+	list(
+		params?: { status?: ApiAssistantJobStatus; limit?: number },
+		signal?: AbortSignal
+	): Promise<ApiAssistantJobListResponse>;
+	create(body: ApiAssistantJobCreateBody, signal?: AbortSignal): Promise<ApiAssistantScheduledJob>;
+	get(id: string, signal?: AbortSignal): Promise<ApiAssistantJobDetail>;
+	update(
+		id: string,
+		version: number,
+		body: ApiAssistantJobUpdateBody,
+		signal?: AbortSignal
+	): Promise<ApiAssistantScheduledJob>;
+	remove(
+		id: string,
+		version: number,
+		signal?: AbortSignal
+	): Promise<{ deleted: boolean; id: string }>;
+	runNow(id: string, signal?: AbortSignal): Promise<ApiAssistantJobRunResult>;
 }

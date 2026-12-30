@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
 	import { Chat } from '@ai-sdk/svelte';
 	import {
 		DefaultChatTransport,
@@ -25,6 +26,7 @@
 	import * as Popover from '$lib/components/ui/popover/index.js';
 	import { cn } from '$lib/utils.js';
 	import ArrowUpIcon from '@lucide/svelte/icons/arrow-up';
+	import CalendarClockIcon from '@lucide/svelte/icons/calendar-clock';
 	import HistoryIcon from '@lucide/svelte/icons/history';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import RotateCwIcon from '@lucide/svelte/icons/rotate-cw';
@@ -32,6 +34,7 @@
 	import SquareIcon from '@lucide/svelte/icons/square';
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
 	import WrenchIcon from '@lucide/svelte/icons/wrench';
+	import AssistantJobsDrawer from './assistant-jobs-drawer.svelte';
 	import AssistantMessage from './assistant-message.svelte';
 	import { isSafeAppHref, isSafeExternalHref } from './ui/format.js';
 
@@ -105,7 +108,12 @@
 	let threads = $state<ApiAssistantThread[]>([]);
 	let activeThreadId = $state<string | null>(null);
 	let threadsOpen = $state(false);
+	let jobsDrawerOpen = $state(false);
+	let activeJobsCount = $state(0);
+	let jobsDrawerRef = $state<AssistantJobsDrawer | null>(null);
 	let loadingThreads = $state(false);
+
+	const canScheduleJobs = $derived(role !== 'readonly' && role !== 'billing');
 	let openingThread = $state(false);
 	let providerNotConfigured = $state(false);
 	let chatErrorMessage = $state<string | null>(null);
@@ -303,6 +311,9 @@
 			});
 			if (mutated) {
 				onDataMutated?.();
+				if (canScheduleJobs) {
+					void jobsDrawerRef?.refreshJobs();
+				}
 			}
 			queuePersistMessages(chat.messages);
 		},
@@ -533,9 +544,29 @@
 		}
 	});
 
+	let lastHandledQueryThread = $state<string | null>(null);
+
+	$effect(() => {
+		const urlThread = page.url.searchParams.get('thread')?.trim() || null;
+		const urlJobs = page.url.searchParams.get('jobs');
+		if (urlThread && urlThread !== lastHandledQueryThread && urlThread !== activeThreadId) {
+			lastHandledQueryThread = urlThread;
+			void openThread(urlThread);
+		}
+		if (urlJobs === '1' && canScheduleJobs && !jobsDrawerOpen) {
+			jobsDrawerOpen = true;
+		}
+	});
+
 	onMount(() => {
 		void (async () => {
 			await loadThreads();
+			const urlThread = page.url.searchParams.get('thread')?.trim() || null;
+			if (urlThread) {
+				lastHandledQueryThread = urlThread;
+				await openThread(urlThread);
+				return;
+			}
 			const remembered = readRememberedThread();
 			if (remembered && threads.some((t) => t.id === remembered)) {
 				await openThread(remembered);
@@ -626,6 +657,26 @@
 					{/if}
 				</Popover.Content>
 			</Popover.Root>
+			{#if canScheduleJobs}
+				<Button
+					type="button"
+					variant="ghost"
+					size="sm"
+					class="h-7 gap-1.5 rounded-full px-2.5 text-xs text-muted-foreground hover:text-foreground"
+					data-testid="assistant-jobs-trigger"
+					onclick={() => {
+						jobsDrawerOpen = true;
+					}}
+				>
+					<CalendarClockIcon class="size-3.5" />
+					<span>Scheduled</span>
+					{#if activeJobsCount > 0}
+						<span class="py-0.2 rounded-full bg-muted px-1.5 text-[10px] tabular-nums">
+							{activeJobsCount}
+						</span>
+					{/if}
+				</Button>
+			{/if}
 			{#if activeThreadTitle}
 				<span class="hidden truncate text-xs text-muted-foreground sm:inline">
 					· {activeThreadTitle}
@@ -846,3 +897,21 @@
 		</p>
 	</div>
 </div>
+
+{#if canScheduleJobs}
+	<AssistantJobsDrawer
+		bind:this={jobsDrawerRef}
+		bind:open={jobsDrawerOpen}
+		onActiveCountChange={(count) => {
+			activeJobsCount = count;
+		}}
+		{api}
+		{orgId}
+		{timezone}
+		{role}
+		onOpenThread={(threadId) => {
+			void loadThreads();
+			void openThread(threadId);
+		}}
+	/>
+{/if}

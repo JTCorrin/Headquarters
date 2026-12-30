@@ -27,11 +27,12 @@ const CATEGORIES = new Set([
 ])
 
 const MAX_UPLOAD_BYTES = 52_428_800
+export const MAX_MCP_INLINE_UPLOAD_BYTES = 5 * 1024 * 1024 // 5 MiB
 const SIGNED_UPLOAD_SECONDS = 3600
 const SIGNED_DOWNLOAD_SECONDS = 300
 
 // Must match src/lib/crm/document-mime.ts and the `org-documents` bucket
-// allowed_mime_types (migration 20261001100000_open_source_hardening.sql).
+// allowed_mime_types (migrations 20261001100000 & 20261230140000).
 export const ALLOWED_DOCUMENT_MIME_TYPES: ReadonlySet<string> = new Set([
   'application/pdf',
   'image/png',
@@ -41,6 +42,7 @@ export const ALLOWED_DOCUMENT_MIME_TYPES: ReadonlySet<string> = new Set([
   'image/heic',
   'image/heif',
   'text/plain',
+  'text/markdown',
   'text/csv',
   'text/vtt',
   'application/rtf',
@@ -56,6 +58,34 @@ export const ALLOWED_DOCUMENT_MIME_TYPES: ReadonlySet<string> = new Set([
   'message/rfc822',
   'application/vnd.ms-outlook',
 ])
+
+const MIME_BY_EXTENSION: Record<string, string> = {
+  pdf: 'application/pdf',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  heic: 'image/heic',
+  heif: 'image/heif',
+  txt: 'text/plain',
+  md: 'text/markdown',
+  markdown: 'text/markdown',
+  csv: 'text/csv',
+  vtt: 'text/vtt',
+  rtf: 'application/rtf',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  ppt: 'application/vnd.ms-powerpoint',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  odt: 'application/vnd.oasis.opendocument.text',
+  ods: 'application/vnd.oasis.opendocument.spreadsheet',
+  odp: 'application/vnd.oasis.opendocument.presentation',
+  eml: 'message/rfc822',
+  msg: 'application/vnd.ms-outlook',
+}
 
 // Signed URLs are served from the storage origin; only these render inline.
 const INLINE_DOCUMENT_MIME_TYPES: ReadonlySet<string> = new Set([
@@ -1130,5 +1160,635 @@ export async function readDocumentForMcp(
     ...(extracted.page_count !== undefined ? { page_count: extracted.page_count } : {}),
     ...(extracted.warning ? { warning: extracted.warning } : {}),
     ...sliced,
+  }
+}
+
+// ---------------------------------------------------------------------------
+// MCP document upload & folder management helpers
+// ---------------------------------------------------------------------------
+
+export function parseFolderPathSegments(raw: string | string[]): string[] {
+  const rawList = Array.isArray(raw)
+    ? raw
+    : typeof raw === 'string'
+    ? raw.replace(/^\/+|\/+$/g, '').split('/')
+    : []
+
+  const segments: string[] = []
+  for (const item of rawList) {
+    if (typeof item !== 'string') {
+      throw new ApiError(422, 'VALIDATION_ERROR', 'Folder path segments must be strings', {
+        folder_path: 'Each segment must be a non-empty string',
+      })
+    }
+    const trimmed = item.trim()
+    if (!trimmed) {
+      throw new ApiError(422, 'VALIDATION_ERROR', 'Folder path contains an empty segment', {
+        folder_path: 'Avoid empty path segments (e.g. //)',
+      })
+    }
+    if (
+      trimmed.length > 160 ||
+      trimmed === '.' ||
+      trimmed === '..' ||
+      trimmed.includes('/') ||
+      trimmed.includes('\\')
+    ) {
+      throw new ApiError(422, 'VALIDATION_ERROR', `Invalid folder path segment: "${trimmed}"`, {
+        folder_path: 'Segments must be 1–160 characters and cannot contain slashes or dot segments',
+      })
+    }
+    segments.push(trimmed)
+  }
+
+  if (segments.length < 1 || segments.length > 10) {
+    throw new ApiError(422, 'VALIDATION_ERROR', 'folder_path must have between 1 and 10 segments', {
+      folder_path: 'Provide 1 to 10 nested folder names',
+    })
+  }
+  return segments
+}
+
+export function decodeBase64Bytes(raw: string, maxBytes: number): Uint8Array {
+  const cleaned = raw.replace(/\s+/g, '')
+  if (!cleaned) return new Uint8Array(0)
+  if (cleaned.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(cleaned)) {
+    throw new ApiError(422, 'VALIDATION_ERROR', 'content_base64 is not valid base64', {
+      content_base64: 'Must be valid standard base64',
+    })
+  }
+  const padding = cleaned.endsWith('==') ? 2 : cleaned.endsWith('=') ? 1 : 0
+  const estimatedBytes = (cleaned.length / 4) * 3 - padding
+  if (estimatedBytes > maxBytes) {
+    throw new ApiError(
+      413,
+      'PAYLOAD_TOO_LARGE',
+      `Inline upload exceeds the ${Math.round(maxBytes / (1024 * 1024))} MiB limit. Use create_document_upload_url for files up to 50 MiB.`,
+      { content_base64: `Maximum inline upload size is ${maxBytes} bytes` },
+    )
+  }
+
+  let binary: string
+  try {
+    binary = atob(cleaned)
+  } catch {
+    throw new ApiError(422, 'VALIDATION_ERROR', 'content_base64 could not be decoded', {
+      content_base64: 'Must be valid standard base64',
+    })
+  }
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i)
+  }
+  if (bytes.byteLength > maxBytes) {
+    throw new ApiError(
+      413,
+      'PAYLOAD_TOO_LARGE',
+      `Inline upload exceeds the ${Math.round(maxBytes / (1024 * 1024))} MiB limit. Use create_document_upload_url for files up to 50 MiB.`,
+    )
+  }
+  return bytes
+}
+
+export async function computeSha256Hex(bytes: Uint8Array): Promise<string> {
+  const copy = new Uint8Array(bytes.byteLength)
+  copy.set(bytes)
+  const digest = await crypto.subtle.digest('SHA-256', copy)
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('')
+}
+
+export function resolveMcpDocumentMimeType(
+  rawMimeType: string | undefined,
+  filename: string,
+  hasTextContent: boolean,
+): string {
+  const normalized = rawMimeType ? normalizeMimeType(rawMimeType) : ''
+  if (normalized) {
+    if (!ALLOWED_DOCUMENT_MIME_TYPES.has(normalized)) {
+      throw new ApiError(
+        422,
+        'VALIDATION_ERROR',
+        `Unsupported mime_type "${normalized}". Allowed types: PDF, Office/OpenDocument, TXT, Markdown, CSV, VTT, RTF, images, EML/MSG.`,
+        { mime_type: 'Unsupported file type' },
+      )
+    }
+    return normalized
+  }
+  const ext = filename.toLowerCase().includes('.')
+    ? (filename.toLowerCase().split('.').pop() ?? '')
+    : ''
+  if (ext && MIME_BY_EXTENSION[ext]) {
+    return MIME_BY_EXTENSION[ext]
+  }
+  if (hasTextContent) {
+    return 'text/plain'
+  }
+  throw new ApiError(
+    422,
+    'VALIDATION_ERROR',
+    'mime_type is required when uploading binary content with an unrecognized extension',
+    { mime_type: 'Required' },
+  )
+}
+
+interface EnsureFolderResult {
+  folder: Record<string, unknown> & { id: string; name: string }
+  path: string
+  created_folder_ids: string[]
+  folders: Array<Record<string, unknown>>
+}
+
+async function resolveTargetFolderForMcp(
+  db: DatabaseClient,
+  orgId: string,
+  entityType: string,
+  entityId: string,
+  actorId: string | null,
+  options: {
+    folderId?: string | null
+    folderPath?: string | string[] | null
+    createFolders?: boolean
+  },
+  requestId: string,
+): Promise<{
+  folderId: string | null
+  folder: Record<string, unknown> | null
+  folderPath: string | null
+  createdFolderIds: string[]
+}> {
+  const hasFolderId = typeof options.folderId === 'string' && options.folderId.trim().length > 0
+  const hasFolderPath =
+    (typeof options.folderPath === 'string' && options.folderPath.trim().length > 0) ||
+    (Array.isArray(options.folderPath) && options.folderPath.length > 0)
+
+  if (hasFolderId && !hasFolderPath) {
+    return {
+      folderId: parseUuid(options.folderId!.trim(), 'folder_id'),
+      folder: null,
+      folderPath: null,
+      createdFolderIds: [],
+    }
+  }
+
+  if (hasFolderPath) {
+    const parentId = hasFolderId ? parseUuid(options.folderId!.trim(), 'folder_id') : null
+    const segments = parseFolderPathSegments(options.folderPath!)
+    const { data, error } = await db.rpc('ensure_document_folder_path', {
+      p_org_id: orgId,
+      p_entity_type: entityType,
+      p_entity_id: entityId,
+      p_segments: segments,
+      p_parent_id: parentId,
+      p_create_missing: options.createFolders !== false,
+      p_actor_id: actorId,
+    })
+    if (error) throw databaseError(error, requestId)
+    const ensured = data as unknown as EnsureFolderResult
+    return {
+      folderId: ensured.folder.id,
+      folder: ensured.folder,
+      folderPath: ensured.path,
+      createdFolderIds: Array.isArray(ensured.created_folder_ids) ? ensured.created_folder_ids : [],
+    }
+  }
+
+  return {
+    folderId: null,
+    folder: null,
+    folderPath: null,
+    createdFolderIds: [],
+  }
+}
+
+export async function createDocumentFolderForMcp(
+  db: DatabaseClient,
+  orgId: string,
+  role: MembershipRole,
+  actorId: string | null,
+  options: {
+    entityType: string
+    entityId?: string
+    name?: string
+    folderPath?: string | string[]
+    parentId?: string | null
+  },
+  requestId: string,
+): Promise<Record<string, unknown>> {
+  assertCanMutateDocuments(role)
+  const entityType = parseDocumentEntityType(options.entityType)
+  const rawEntityId = options.entityId?.trim() || (entityType === 'organisation' ? orgId : '')
+  const entityId = parseUuid(rawEntityId || null, 'entity_id')
+  const parentId = options.parentId ? parseUuid(options.parentId, 'parent_id') : null
+
+  const segments = options.folderPath
+    ? parseFolderPathSegments(options.folderPath)
+    : options.name?.trim()
+    ? parseFolderPathSegments([options.name.trim()])
+    : null
+
+  if (!segments) {
+    throw new ApiError(422, 'VALIDATION_ERROR', 'Provide either name or folder_path', {
+      name: 'Required when folder_path is omitted',
+    })
+  }
+
+  const { data, error } = await db.rpc('ensure_document_folder_path', {
+    p_org_id: orgId,
+    p_entity_type: entityType,
+    p_entity_id: entityId,
+    p_segments: segments,
+    p_parent_id: parentId,
+    p_create_missing: true,
+    p_actor_id: actorId,
+  })
+  if (error) throw databaseError(error, requestId)
+  return data as Record<string, unknown>
+}
+
+export async function uploadDocumentForMcp(
+  db: DatabaseClient,
+  orgId: string,
+  role: MembershipRole,
+  actorId: string | null,
+  options: {
+    entityType: string
+    entityId?: string
+    name: string
+    category?: string
+    mimeType?: string
+    notes?: string | null
+    folderId?: string | null
+    folderPath?: string | string[] | null
+    createFolders?: boolean
+    contentText?: string
+    contentBase64?: string
+  },
+  requestId: string,
+): Promise<Record<string, unknown>> {
+  assertCanMutateDocuments(role)
+  const entityType = parseDocumentEntityType(options.entityType)
+  const rawEntityId = options.entityId?.trim() || (entityType === 'organisation' ? orgId : '')
+  const entityId = parseUuid(rawEntityId || null, 'entity_id')
+
+  const name = options.name.trim()
+  if (!name || name.length > 160) {
+    throw new ApiError(422, 'VALIDATION_ERROR', 'Document name must be 1–160 characters', {
+      name: 'Must be 1–160 characters',
+    })
+  }
+
+  const category = options.category?.trim() || 'other'
+  if (!CATEGORIES.has(category)) {
+    throw new ApiError(422, 'VALIDATION_ERROR', 'category is invalid', {
+      category: 'Must be one of contract, proposal, invoice, receipt, transcript, recording, other',
+    })
+  }
+
+  const notes = typeof options.notes === 'string' && options.notes.trim()
+    ? options.notes.trim()
+    : null
+  if (notes && notes.length > 2000) {
+    throw new ApiError(422, 'VALIDATION_ERROR', 'notes must not exceed 2000 characters', {
+      notes: 'Maximum 2000 characters',
+    })
+  }
+
+  const hasText = typeof options.contentText === 'string'
+  const hasBase64 = typeof options.contentBase64 === 'string'
+  if (hasText === hasBase64) {
+    throw new ApiError(
+      422,
+      'VALIDATION_ERROR',
+      'Provide exactly one of content_text or content_base64',
+      { content_text: 'Provide either content_text or content_base64' },
+    )
+  }
+
+  let bytes: Uint8Array
+  if (hasText) {
+    bytes = new TextEncoder().encode(options.contentText!)
+    if (bytes.byteLength > MAX_MCP_INLINE_UPLOAD_BYTES) {
+      throw new ApiError(
+        413,
+        'PAYLOAD_TOO_LARGE',
+        `Inline upload exceeds the ${MAX_MCP_INLINE_UPLOAD_BYTES / (1024 * 1024)} MiB limit. Use create_document_upload_url for files up to 50 MiB.`,
+      )
+    }
+  } else {
+    bytes = decodeBase64Bytes(options.contentBase64!, MAX_MCP_INLINE_UPLOAD_BYTES)
+  }
+
+  const mimeType = resolveMcpDocumentMimeType(options.mimeType, name, hasText)
+  const sha256 = await computeSha256Hex(bytes)
+
+  const resolvedFolder = await resolveTargetFolderForMcp(
+    db,
+    orgId,
+    entityType,
+    entityId,
+    actorId,
+    {
+      folderId: options.folderId,
+      folderPath: options.folderPath,
+      createFolders: options.createFolders,
+    },
+    requestId,
+  )
+
+  const { data: intentData, error: intentError } = await db.rpc('create_document_upload_intent', {
+    p_org_id: orgId,
+    p_entity_type: entityType,
+    p_entity_id: entityId,
+    p_folder_id: resolvedFolder.folderId,
+    p_name: name,
+    p_category: category,
+    p_mime_type: mimeType,
+    p_size_bytes: bytes.byteLength,
+    p_sha256: sha256,
+    p_notes: notes,
+    p_actor_id: actorId,
+  })
+  if (intentError) throw databaseError(intentError, requestId)
+
+  const intentPayload = intentData as {
+    document: { id: string; bucket: string; storage_path: string; version: number }
+    link: Record<string, unknown>
+  }
+
+  const admin = serviceRoleClient()
+  const { error: uploadError } = await admin.storage
+    .from(intentPayload.document.bucket)
+    .upload(intentPayload.document.storage_path, bytes, {
+      contentType: mimeType,
+      upsert: false,
+    })
+
+  if (uploadError) {
+    console.error('MCP storage upload failed', {
+      request_id: requestId,
+      message: uploadError.message,
+    })
+    // Best-effort mark failed so the pending_upload row is not left hanging.
+    await admin
+      .from('documents')
+      .update({ status: 'failed' })
+      .eq('id', intentPayload.document.id)
+      .eq('org_id', orgId)
+    throw new ApiError(500, 'INTERNAL_ERROR', `Could not upload file to storage: ${uploadError.message}`)
+  }
+
+  const { data: finalData, error: finalError } = await db.rpc('finalize_document_upload', {
+    p_org_id: orgId,
+    p_document_id: intentPayload.document.id,
+    p_expected_size_bytes: bytes.byteLength,
+    p_expected_sha256: sha256,
+    p_actor_id: actorId,
+  })
+  if (finalError) throw databaseError(finalError, requestId)
+
+  const finalized = finalData as { document: Record<string, unknown> }
+  if (finalized.document?.status !== 'ready') {
+    throw new ApiError(
+      500,
+      'INTERNAL_ERROR',
+      `Document upload did not finalize cleanly (status: ${String(finalized.document?.status ?? 'unknown')})`,
+    )
+  }
+
+  return {
+    document: finalized.document,
+    link: intentPayload.link,
+    ...(resolvedFolder.folder ? { folder: resolvedFolder.folder } : {}),
+    ...(resolvedFolder.folderPath ? { folder_path: resolvedFolder.folderPath } : {}),
+    ...(resolvedFolder.createdFolderIds.length > 0
+      ? { created_folder_ids: resolvedFolder.createdFolderIds }
+      : {}),
+  }
+}
+
+export async function createDocumentUploadUrlForMcp(
+  db: DatabaseClient,
+  orgId: string,
+  role: MembershipRole,
+  actorId: string | null,
+  options: {
+    entityType: string
+    entityId?: string
+    name: string
+    category?: string
+    mimeType?: string
+    sizeBytes: number
+    sha256: string
+    notes?: string | null
+    folderId?: string | null
+    folderPath?: string | string[] | null
+    createFolders?: boolean
+  },
+  requestId: string,
+): Promise<Record<string, unknown>> {
+  assertCanMutateDocuments(role)
+  const entityType = parseDocumentEntityType(options.entityType)
+  const rawEntityId = options.entityId?.trim() || (entityType === 'organisation' ? orgId : '')
+  const entityId = parseUuid(rawEntityId || null, 'entity_id')
+
+  const name = options.name.trim()
+  if (!name || name.length > 160) {
+    throw new ApiError(422, 'VALIDATION_ERROR', 'Document name must be 1–160 characters', {
+      name: 'Must be 1–160 characters',
+    })
+  }
+  const category = options.category?.trim() || 'other'
+  if (!CATEGORIES.has(category)) {
+    throw new ApiError(422, 'VALIDATION_ERROR', 'category is invalid', {
+      category: 'Must be a valid category',
+    })
+  }
+  const mimeType = resolveMcpDocumentMimeType(options.mimeType, name, false)
+  if (
+    typeof options.sizeBytes !== 'number' ||
+    !Number.isInteger(options.sizeBytes) ||
+    options.sizeBytes < 0 ||
+    options.sizeBytes > MAX_UPLOAD_BYTES
+  ) {
+    throw new ApiError(
+      422,
+      'VALIDATION_ERROR',
+      `size_bytes must be an integer between 0 and ${MAX_UPLOAD_BYTES} (50 MiB)`,
+      { size_bytes: `Must be between 0 and ${MAX_UPLOAD_BYTES}` },
+    )
+  }
+  const sha256 = options.sha256.trim().toLowerCase()
+  if (!isSha256(sha256)) {
+    throw new ApiError(422, 'VALIDATION_ERROR', 'sha256 must be a 64-character lowercase hex digest', {
+      sha256: 'Must be a 64-character hex digest',
+    })
+  }
+  const notes = typeof options.notes === 'string' && options.notes.trim()
+    ? options.notes.trim()
+    : null
+  if (notes && notes.length > 2000) {
+    throw new ApiError(422, 'VALIDATION_ERROR', 'notes must not exceed 2000 characters', {
+      notes: 'Maximum 2000 characters',
+    })
+  }
+
+  const resolvedFolder = await resolveTargetFolderForMcp(
+    db,
+    orgId,
+    entityType,
+    entityId,
+    actorId,
+    {
+      folderId: options.folderId,
+      folderPath: options.folderPath,
+      createFolders: options.createFolders,
+    },
+    requestId,
+  )
+
+  const { data, error } = await db.rpc('create_document_upload_intent', {
+    p_org_id: orgId,
+    p_entity_type: entityType,
+    p_entity_id: entityId,
+    p_folder_id: resolvedFolder.folderId,
+    p_name: name,
+    p_category: category,
+    p_mime_type: mimeType,
+    p_size_bytes: options.sizeBytes,
+    p_sha256: sha256,
+    p_notes: notes,
+    p_actor_id: actorId,
+  })
+  if (error) throw databaseError(error, requestId)
+
+  const payload = data as {
+    document: { id: string; bucket: string; storage_path: string; version: number }
+    link: unknown
+  }
+
+  const admin = serviceRoleClient()
+  const { data: signed, error: signError } = await admin.storage
+    .from(payload.document.bucket)
+    .createSignedUploadUrl(payload.document.storage_path)
+
+  if (signError || !signed) {
+    console.error('Signed upload URL failed', {
+      request_id: requestId,
+      message: signError?.message,
+    })
+    throw new ApiError(500, 'INTERNAL_ERROR', 'Could not create signed upload URL')
+  }
+
+  return {
+    ...payload,
+    ...(resolvedFolder.folder ? { folder: resolvedFolder.folder } : {}),
+    ...(resolvedFolder.folderPath ? { folder_path: resolvedFolder.folderPath } : {}),
+    ...(resolvedFolder.createdFolderIds.length > 0
+      ? { created_folder_ids: resolvedFolder.createdFolderIds }
+      : {}),
+    upload: {
+      method: 'PUT',
+      signed_url: rewriteStorageSignedUrl(signed.signedUrl),
+      token: signed.token,
+      path: signed.path,
+      expires_in: SIGNED_UPLOAD_SECONDS,
+      required_headers: { 'content-type': mimeType },
+      next_step:
+        'PUT the raw file bytes to upload.signed_url with Content-Type set to required_headers.content-type, then call finalize_document_upload with document.id.',
+    },
+  }
+}
+
+export async function finalizeDocumentUploadForMcp(
+  db: DatabaseClient,
+  orgId: string,
+  role: MembershipRole,
+  actorId: string | null,
+  options: {
+    documentId: string
+    expectedSizeBytes?: number | null
+    expectedSha256?: string | null
+  },
+  requestId: string,
+): Promise<Record<string, unknown>> {
+  assertCanMutateDocuments(role)
+  const documentId = parseUuid(options.documentId, 'document_id')
+  let expectedSha: string | null = null
+  if (typeof options.expectedSha256 === 'string' && options.expectedSha256.trim()) {
+    const cleaned = options.expectedSha256.trim().toLowerCase()
+    if (!isSha256(cleaned)) {
+      throw new ApiError(422, 'VALIDATION_ERROR', 'expected_sha256 must be a 64-character hex digest', {
+        expected_sha256: 'Must be a 64-character hex digest',
+      })
+    }
+    expectedSha = cleaned
+  }
+  const { data, error } = await db.rpc('finalize_document_upload', {
+    p_org_id: orgId,
+    p_document_id: documentId,
+    p_expected_size_bytes: options.expectedSizeBytes ?? null,
+    p_expected_sha256: expectedSha,
+    p_actor_id: actorId,
+  })
+  if (error) throw databaseError(error, requestId)
+  return data as Record<string, unknown>
+}
+
+export async function moveDocumentForMcp(
+  db: DatabaseClient,
+  orgId: string,
+  role: MembershipRole,
+  actorId: string | null,
+  options: {
+    documentId: string
+    version: number
+    entityType: string
+    entityId?: string
+    folderId?: string | null
+    folderPath?: string | string[] | null
+    createFolders?: boolean
+  },
+  requestId: string,
+): Promise<Record<string, unknown>> {
+  assertCanMutateDocuments(role)
+  const documentId = parseUuid(options.documentId, 'id')
+  const entityType = parseDocumentEntityType(options.entityType)
+  const rawEntityId = options.entityId?.trim() || (entityType === 'organisation' ? orgId : '')
+  const entityId = parseUuid(rawEntityId || null, 'entity_id')
+
+  const resolvedFolder = await resolveTargetFolderForMcp(
+    db,
+    orgId,
+    entityType,
+    entityId,
+    actorId,
+    {
+      folderId: options.folderId,
+      folderPath: options.folderPath,
+      createFolders: options.createFolders,
+    },
+    requestId,
+  )
+
+  const { data, error } = await db.rpc('move_document_link', {
+    p_org_id: orgId,
+    p_document_id: documentId,
+    p_entity_type: entityType,
+    p_entity_id: entityId,
+    p_expected_version: options.version,
+    p_folder_id: resolvedFolder.folderId,
+    p_actor_id: actorId,
+  })
+  if (error) throw databaseError(error, requestId)
+
+  return {
+    ...(data as Record<string, unknown>),
+    ...(resolvedFolder.folder ? { folder: resolvedFolder.folder } : {}),
+    ...(resolvedFolder.folderPath ? { folder_path: resolvedFolder.folderPath } : {}),
+    ...(resolvedFolder.createdFolderIds.length > 0
+      ? { created_folder_ids: resolvedFolder.createdFolderIds }
+      : {}),
   }
 }

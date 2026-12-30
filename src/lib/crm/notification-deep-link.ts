@@ -21,5 +21,17 @@ export function notificationDeepLink(row: ApiUserNotification): string | null {
 		return entityTimelineHref(entityType, entityId, timelineEventId ?? undefined) ?? null;
 	}
 
+	if (row.source_type === 'assistant_job_run' || row.kind.startsWith('assistant.job_')) {
+		const threadId = payloadString(row.payload, 'thread_id');
+		if (threadId) {
+			return `/?thread=${encodeURIComponent(threadId)}`;
+		}
+		const jobId = payloadString(row.payload, 'job_id');
+		if (jobId) {
+			return `/?jobs=1&job=${encodeURIComponent(jobId)}`;
+		}
+		return '/?jobs=1';
+	}
+
 	return null;
 }

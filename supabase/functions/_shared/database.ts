@@ -958,6 +958,76 @@ export type AssistantMessageRow = {
   updated_at: string
 }
 
+export type AssistantScheduledJobRow = {
+  id: string
+  org_id: string
+  owner_membership_id: string
+  created_at: string
+  updated_at: string
+  created_by: string | null
+  updated_by: string | null
+  deleted_at: string | null
+  version: number
+  name: string
+  prompt: string
+  schedule_type: 'once' | 'recurring'
+  status: 'active' | 'paused' | 'completed' | 'cancelled'
+  run_at: string | null
+  frequency: 'hourly' | 'daily' | 'weekly' | 'monthly' | 'yearly' | null
+  interval_count: number
+  weekdays: number[] | null
+  day_of_month: number | null
+  month_of_year: number | null
+  month_end_policy: 'clamp' | 'last_day' | 'skip'
+  local_run_time: string
+  timezone: string
+  start_on: string | null
+  anchor_on: string | null
+  end_on: string | null
+  max_occurrences: number | null
+  delivery_channel: 'auto' | 'in_app' | 'email' | 'both'
+  thread_mode: 'reuse_thread' | 'new_thread'
+  assistant_thread_id: string | null
+  next_run_at: string | null
+  last_run_at: string | null
+  last_run_status: 'running' | 'completed' | 'failed' | 'skipped' | null
+  last_error_message: string | null
+  run_count: number
+  consecutive_failures: number
+  paused_at: string | null
+  completed_at: string | null
+  cancelled_at: string | null
+  lease_holder: string | null
+  lease_expires_at: string | null
+}
+
+export type AssistantJobRunRow = {
+  id: string
+  org_id: string
+  job_id: string
+  owner_membership_id: string
+  occurrence_key: string
+  trigger: 'scheduled' | 'manual'
+  scheduled_for: string | null
+  started_at: string
+  completed_at: string | null
+  status: 'running' | 'completed' | 'failed' | 'skipped'
+  summary_preview: string | null
+  assistant_thread_id: string | null
+  assistant_message_id: string | null
+  tool_calls_used: string[]
+  blocked_tools: string[]
+  in_app_notified: boolean
+  email_sent: boolean
+  email_run_id: string | null
+  delivery_warning: string | null
+  error_code: string | null
+  error_message: string | null
+  claimed_by: string | null
+  created_at: string
+  updated_at: string
+}
+
 export type MeetingRow = {
   id: string
   org_id: string
@@ -2093,6 +2163,42 @@ export type Database = {
         >
         Relationships: []
       }
+      assistant_scheduled_jobs: {
+        Row: AssistantScheduledJobRow
+        Insert:
+          & Pick<
+            AssistantScheduledJobRow,
+            'org_id' | 'owner_membership_id' | 'name' | 'prompt' | 'schedule_type'
+          >
+          & Partial<
+            Omit<
+              AssistantScheduledJobRow,
+              'id' | 'org_id' | 'owner_membership_id' | 'name' | 'prompt' | 'schedule_type'
+            >
+          >
+        Update: Partial<
+          Omit<AssistantScheduledJobRow, 'id' | 'org_id' | 'owner_membership_id'>
+        >
+        Relationships: []
+      }
+      assistant_job_runs: {
+        Row: AssistantJobRunRow
+        Insert:
+          & Pick<
+            AssistantJobRunRow,
+            'org_id' | 'job_id' | 'owner_membership_id' | 'occurrence_key'
+          >
+          & Partial<
+            Omit<
+              AssistantJobRunRow,
+              'id' | 'org_id' | 'job_id' | 'owner_membership_id' | 'occurrence_key'
+            >
+          >
+        Update: Partial<
+          Omit<AssistantJobRunRow, 'id' | 'org_id' | 'job_id' | 'owner_membership_id'>
+        >
+        Relationships: []
+      }
       meetings: {
         Row: MeetingRow
         Insert: MeetingInsert
@@ -3158,6 +3264,19 @@ export type Database = {
           p_entity_id: string
           p_name: string
           p_parent_id?: string | null
+          p_actor_id?: string | null
+        }
+        Returns: Json
+      }
+      ensure_document_folder_path: {
+        Args: {
+          p_org_id: string
+          p_entity_type: string
+          p_entity_id: string
+          p_segments: string[]
+          p_parent_id?: string | null
+          p_create_missing?: boolean
+          p_actor_id?: string | null
         }
         Returns: Json
       }
@@ -3206,6 +3325,8 @@ export type Database = {
           p_mime_type: string
           p_size_bytes: number
           p_sha256: string
+          p_notes?: string | null
+          p_actor_id?: string | null
         }
         Returns: Json
       }
@@ -3215,6 +3336,7 @@ export type Database = {
           p_document_id: string
           p_expected_size_bytes?: number | null
           p_expected_sha256?: string | null
+          p_actor_id?: string | null
         }
         Returns: Json
       }
@@ -3251,6 +3373,7 @@ export type Database = {
           p_entity_id: string
           p_expected_version: number
           p_folder_id?: string | null
+          p_actor_id?: string | null
         }
         Returns: Json
       }
@@ -3861,6 +3984,98 @@ export type Database = {
           p_error_message: string | null
         }
         Returns: Json
+      }
+      create_assistant_scheduled_job: {
+        Args: {
+          p_org_id: string
+          p_name: string
+          p_prompt: string
+          p_schedule_type: string
+          p_run_at?: string | null
+          p_frequency?: string | null
+          p_interval_count?: number
+          p_weekdays?: number[] | null
+          p_day_of_month?: number | null
+          p_month_of_year?: number | null
+          p_month_end_policy?: string
+          p_local_run_time?: string
+          p_timezone?: string | null
+          p_start_on?: string | null
+          p_end_on?: string | null
+          p_max_occurrences?: number | null
+          p_delivery_channel?: string
+          p_thread_mode?: string | null
+        }
+        Returns: Json
+      }
+      update_assistant_scheduled_job: {
+        Args: {
+          p_org_id: string
+          p_job_id: string
+          p_expected_version: number
+          p_patch: Json
+        }
+        Returns: Json
+      }
+      delete_assistant_scheduled_job: {
+        Args: {
+          p_org_id: string
+          p_job_id: string
+          p_expected_version: number
+        }
+        Returns: Json
+      }
+      claim_due_assistant_jobs: {
+        Args: {
+          p_limit?: number
+          p_claimed_by?: string
+          p_lease_seconds?: number
+        }
+        Returns: Json
+      }
+      claim_manual_assistant_job: {
+        Args: {
+          p_org_id: string
+          p_job_id: string
+          p_owner_membership_id: string
+          p_claimed_by?: string
+          p_lease_seconds?: number
+        }
+        Returns: Json
+      }
+      complete_assistant_job_run: {
+        Args: {
+          p_run_id: string
+          p_status: string
+          p_summary_preview?: string | null
+          p_assistant_thread_id?: string | null
+          p_assistant_message_id?: string | null
+          p_tool_calls_used?: string[]
+          p_blocked_tools?: string[]
+          p_in_app_notified?: boolean
+          p_email_sent?: boolean
+          p_email_run_id?: string | null
+          p_delivery_warning?: string | null
+          p_error_code?: string | null
+          p_error_message?: string | null
+        }
+        Returns: Json
+      }
+      create_assistant_job_notification: {
+        Args: {
+          p_org_id: string
+          p_recipient_membership_id: string
+          p_kind: string
+          p_run_id: string
+          p_title: string
+          p_body?: string | null
+          p_payload?: Json
+        }
+        Returns: string
+      }
+      verify_assistant_jobs_cron_secret: {
+        Args: { p_supplied: string }
+        Returns: boolean
       }
       list_agent_email_accounts_due_for_sync: {
         Args: { p_limit?: number }

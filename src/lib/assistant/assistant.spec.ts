@@ -77,11 +77,16 @@ describe('assistant catalog & policy', () => {
 		expect(isMutatingTool('update_invoice')).toBe(true);
 		expect(isMutatingTool('send_invoice')).toBe(true);
 		expect(isMutatingTool('convert_lead')).toBe(true);
+		expect(isMutatingTool('upload_document')).toBe(true);
+		expect(isMutatingTool('move_document')).toBe(true);
+		expect(isMutatingTool('finalize_document_upload')).toBe(true);
+		expect(isMutatingTool('create_assistant_job')).toBe(true);
 
 		expect(isMutatingTool('search_crm')).toBe(false);
 		expect(isMutatingTool('get_dashboard_summary')).toBe(false);
 		expect(isMutatingTool('list_clients')).toBe(false);
 		expect(isMutatingTool('get_invoice')).toBe(false);
+		expect(isMutatingTool('list_assistant_jobs')).toBe(false);
 	});
 
 	it('produces human-friendly labels for known and fallback tools', () => {
@@ -89,6 +94,9 @@ describe('assistant catalog & policy', () => {
 		expect(labelForTool('search_crm')).toBe('Search workspace');
 		expect(labelForTool('list_documents')).toBe('List documents');
 		expect(labelForTool('read_document')).toBe('Read document');
+		expect(labelForTool('upload_document')).toBe('Upload document');
+		expect(labelForTool('create_document_folder')).toBe('Create document folder');
+		expect(labelForTool('create_assistant_job')).toBe('Schedule assistant job');
 		expect(labelForTool('custom_future_tool')).toBe('Custom Future Tool');
 	});
 

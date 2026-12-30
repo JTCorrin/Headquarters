@@ -492,3 +492,12 @@ enabled = true
 verify_jwt = false
 import_map = "./functions/jobs-campaigns/deno.json"
 entrypoint = "./functions/jobs-campaigns/index.ts"
+
+# Scheduled AI Assistant jobs: run due one-time and recurring prompts and notify owners.
+# Hosted: migration schedules pg_cron every 1m → jobs-assistant (vault secret).
+# Self-hosted: call every 1m with x-assistant-jobs-cron-secret = ASSISTANT_JOBS_CRON_SECRET.
+[functions.jobs-assistant]
+enabled = true
+verify_jwt = false
+import_map = "./functions/jobs-assistant/deno.json"
+entrypoint = "./functions/jobs-assistant/index.ts"

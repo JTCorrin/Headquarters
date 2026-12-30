@@ -6,8 +6,18 @@ import {
 } from '../_shared/org-agent-email-credentials.ts'
 import { generateOutboundMessageId, sendSmtpMail, SmtpSendError } from '../_shared/smtp-outbound.ts'
 import { handleBills } from './bills.ts'
+import { handleAssistantJobs } from './assistant-jobs.ts'
 import { handleDashboardSummary } from './dashboard.ts'
-import { handleDocuments, listDocumentsForMcp, readDocumentForMcp } from './documents.ts'
+import {
+  createDocumentFolderForMcp,
+  createDocumentUploadUrlForMcp,
+  finalizeDocumentUploadForMcp,
+  handleDocuments,
+  listDocumentsForMcp,
+  moveDocumentForMcp,
+  readDocumentForMcp,
+  uploadDocumentForMcp,
+} from './documents.ts'
 import { composeEntityEmailMessage, handleEmailMessages } from './email-messages.ts'
 import { ApiError, parseLimit, parseUuid } from './http.ts'
 import { handleLeads } from './leads.ts'
@@ -49,6 +59,19 @@ const USER_ONLY_TOOLS = new Set([
   'reply_email',
   'send_agent_email',
   'list_notifications',
+  'list_assistant_jobs',
+  'get_assistant_job',
+  'create_assistant_job',
+  'update_assistant_job',
+  'delete_assistant_job',
+])
+
+const ASSISTANT_JOB_TOOLS = new Set([
+  'list_assistant_jobs',
+  'get_assistant_job',
+  'create_assistant_job',
+  'update_assistant_job',
+  'delete_assistant_job',
 ])
 
 const BILLING_ALLOWED_TOOLS = new Set([
@@ -103,6 +126,9 @@ const WRITE_TOOL_PREFIXES = [
   'convert_',
   'compose_',
   'reply_',
+  'upload_',
+  'finalize_',
+  'move_',
 ]
 
 export function isWriteMcpTool(name: string): boolean {
@@ -118,6 +144,9 @@ export function filterToolsForAuth<T extends { name: string }>(
       return false
     }
     if (auth.membership.role === 'billing' && !BILLING_ALLOWED_TOOLS.has(t.name)) {
+      return false
+    }
+    if (auth.membership.role === 'readonly' && ASSISTANT_JOB_TOOLS.has(t.name)) {
       return false
     }
     if (auth.membership.role === 'readonly' && isWriteMcpTool(t.name) && t.name !== 'send_agent_email') {
@@ -872,7 +901,7 @@ export const EXTENDED_TOOLS: McpToolDef[] = [
   {
     name: 'read_document',
     description:
-      'Read the extracted text content and metadata of an uploaded document by ID (supports PDF, DOCX, XLSX, PPTX, ODT/ODS/ODP, RTF, TXT, CSV, VTT, EML) so you can inspect and answer questions about it. For long documents, pass offset from next_offset.',
+      'Read the extracted text content and metadata of an uploaded document by ID (supports PDF, DOCX, XLSX, PPTX, ODT/ODS/ODP, RTF, TXT, MD, CSV, VTT, EML) so you can inspect and answer questions about it. For long documents, pass offset from next_offset.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -894,6 +923,214 @@ export const EXTENDED_TOOLS: McpToolDef[] = [
         },
       },
       required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'create_document_folder',
+    description:
+      'Create a document folder or nested folder path (idempotent — reuses existing folders along the path and creates any missing ones) under the organisation library (entity_type="organisation", entity_id optional) or a client, contact, lead, meeting, or bill.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        entity_type: {
+          type: 'string',
+          enum: ['organisation', 'client', 'contact', 'lead', 'meeting', 'bill'],
+        },
+        entity_id: {
+          type: 'string',
+          format: 'uuid',
+          description:
+            'Entity UUID. Optional when entity_type is "organisation" (defaults to the active organisation).',
+        },
+        name: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 160,
+          description: 'Single folder name to create (use folder_path instead for nested paths).',
+        },
+        folder_path: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 1000,
+          description:
+            'Slash-delimited folder path to ensure (e.g. "2026/Contracts/Acme"). Creates missing segments automatically.',
+        },
+        parent_id: {
+          type: ['string', 'null'],
+          format: 'uuid',
+          description: 'Optional parent folder UUID under which to create the folder or path.',
+        },
+      },
+      required: ['entity_type'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'upload_document',
+    description:
+      'Upload a document (up to 5 MiB inline via content_text or content_base64) into the organisation library (entity_type="organisation") or a client, contact, lead, meeting, or bill. Pass folder_path (e.g. "Clients/Acme/Proposals") to automatically file into that folder and create any missing folders, or pass folder_id for an existing folder. For files larger than 5 MiB (up to 50 MiB), use create_document_upload_url followed by finalize_document_upload.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        entity_type: {
+          type: 'string',
+          enum: ['organisation', 'client', 'contact', 'lead', 'meeting', 'bill'],
+        },
+        entity_id: {
+          type: 'string',
+          format: 'uuid',
+          description:
+            'Entity UUID. Optional when entity_type is "organisation" (defaults to the active organisation).',
+        },
+        name: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 160,
+          description: 'Document filename / display name (e.g. "Q4-Summary.md", "Receipt-104.pdf").',
+        },
+        category: {
+          type: 'string',
+          enum: ['contract', 'proposal', 'invoice', 'receipt', 'transcript', 'recording', 'other'],
+          description: 'Document category (default "other").',
+        },
+        mime_type: {
+          type: 'string',
+          description:
+            'MIME type (e.g. "text/markdown", "text/plain", "text/csv", "application/pdf"). Optional when inferable from file extension.',
+        },
+        notes: {
+          type: ['string', 'null'],
+          maxLength: 2000,
+          description: 'Optional searchable summary or notes attached to the document.',
+        },
+        folder_id: {
+          type: ['string', 'null'],
+          format: 'uuid',
+          description: 'Optional existing folder UUID (or parent folder when combined with folder_path).',
+        },
+        folder_path: {
+          type: ['string', 'null'],
+          maxLength: 1000,
+          description:
+            'Optional slash-delimited target folder path (e.g. "Reports/2026/Q4"). Missing folders are created automatically when create_folders is true (default).',
+        },
+        create_folders: {
+          type: 'boolean',
+          description:
+            'Create missing folders in folder_path automatically (default true). Set false to require existing folders.',
+        },
+        content_text: {
+          type: 'string',
+          description:
+            'UTF-8 text file content (for TXT, MD, CSV, VTT, EML, etc.). Mutually exclusive with content_base64.',
+        },
+        content_base64: {
+          type: 'string',
+          description:
+            'Base64-encoded binary file content (up to 5 MiB decoded; e.g. PDF, DOCX, XLSX, PNG, JPEG). Mutually exclusive with content_text.',
+        },
+      },
+      required: ['entity_type', 'name'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'create_document_upload_url',
+    description:
+      'Step 1 of 2 for uploading large files (up to 50 MiB) into Headquarters. Resolves/creates folder_path (when provided), registers the upload intent, and returns a 1-hour signed PUT URL. After uploading the raw file bytes to upload.signed_url with the specified Content-Type header, call finalize_document_upload with document.id.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        entity_type: {
+          type: 'string',
+          enum: ['organisation', 'client', 'contact', 'lead', 'meeting', 'bill'],
+        },
+        entity_id: {
+          type: 'string',
+          format: 'uuid',
+          description:
+            'Entity UUID. Optional when entity_type is "organisation" (defaults to the active organisation).',
+        },
+        name: { type: 'string', minLength: 1, maxLength: 160 },
+        category: {
+          type: 'string',
+          enum: ['contract', 'proposal', 'invoice', 'receipt', 'transcript', 'recording', 'other'],
+        },
+        mime_type: {
+          type: 'string',
+          description: 'Allowed MIME type (optional if inferable from name extension).',
+        },
+        size_bytes: {
+          type: 'integer',
+          minimum: 0,
+          maximum: 52428800,
+          description: 'Exact byte size of the file (up to 52,428,800 bytes / 50 MiB).',
+        },
+        sha256: {
+          type: 'string',
+          description: '64-character lowercase hex SHA-256 digest of the file bytes.',
+        },
+        notes: { type: ['string', 'null'], maxLength: 2000 },
+        folder_id: { type: ['string', 'null'], format: 'uuid' },
+        folder_path: {
+          type: ['string', 'null'],
+          maxLength: 1000,
+          description: 'Optional slash-delimited target folder path (missing folders created automatically by default).',
+        },
+        create_folders: { type: 'boolean' },
+      },
+      required: ['entity_type', 'name', 'size_bytes', 'sha256'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'finalize_document_upload',
+    description:
+      'Step 2 of 2 for large-file uploads started with create_document_upload_url. Verifies the uploaded storage object, size, and SHA-256, and marks the document ready.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        document_id: { type: 'string', format: 'uuid' },
+        expected_size_bytes: { type: ['integer', 'null'], minimum: 0 },
+        expected_sha256: { type: ['string', 'null'] },
+      },
+      required: ['document_id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'move_document',
+    description:
+      'Move an existing document link to another folder (by folder_id or folder_path, creating missing folders when create_folders is true, or null for root). Requires link version for If-Match.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', format: 'uuid', description: 'Document UUID.' },
+        version: { type: 'integer', minimum: 1, description: 'Current document link version.' },
+        entity_type: {
+          type: 'string',
+          enum: ['organisation', 'client', 'contact', 'lead', 'meeting', 'bill'],
+        },
+        entity_id: {
+          type: 'string',
+          format: 'uuid',
+          description:
+            'Entity UUID. Optional when entity_type is "organisation" (defaults to the active organisation).',
+        },
+        folder_id: {
+          type: ['string', 'null'],
+          format: 'uuid',
+          description: 'Target folder UUID, or null to move to the entity root.',
+        },
+        folder_path: {
+          type: ['string', 'null'],
+          maxLength: 1000,
+          description: 'Optional slash-delimited target folder path.',
+        },
+        create_folders: { type: 'boolean' },
+      },
+      required: ['id', 'version', 'entity_type'],
       additionalProperties: false,
     },
   },
@@ -927,6 +1164,131 @@ export const EXTENDED_TOOLS: McpToolDef[] = [
       properties: {
         limit: { type: 'integer', minimum: 1, maximum: 100 },
       },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'list_assistant_jobs',
+    description:
+      'List the current user’s scheduled AI Assistant jobs (one-time and recurring) and whether organisation Agent Email is provisioned for email delivery.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        status: {
+          type: 'string',
+          enum: ['active', 'paused', 'completed', 'cancelled'],
+        },
+        limit: { type: 'integer', minimum: 1, maximum: 100 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'get_assistant_job',
+    description: 'Get details and recent run history of one of the current user’s scheduled AI Assistant jobs.',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string', format: 'uuid' } },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'create_assistant_job',
+    description:
+      'Schedule a one-time or recurring AI Assistant job for the current user. When the scheduled time arrives, Headquarters runs the prompt with live CRM tools and updates the user in-app (Assistant message + notification) and also via Agent Email when delivery_channel is "auto" (default) and Agent Email is provisioned. For one-time jobs pass schedule_type="once" and ISO-8601 run_at; for recurring jobs pass schedule_type="recurring", frequency (hourly|daily|weekly|monthly|yearly), local_run_time (HH:MM:SS), and optional weekdays (1=Mon..7=Sun), day_of_month (1..31), timezone (IANA).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', minLength: 1, maxLength: 160 },
+        prompt: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 8000,
+          description: 'Instructions for the AI Assistant to run when the job fires.',
+        },
+        schedule_type: { type: 'string', enum: ['once', 'recurring'] },
+        run_at: {
+          type: ['string', 'null'],
+          description: 'ISO-8601 timestamp with offset (required when schedule_type="once").',
+        },
+        frequency: {
+          type: ['string', 'null'],
+          enum: ['hourly', 'daily', 'weekly', 'monthly', 'yearly'],
+          description: 'Required when schedule_type="recurring".',
+        },
+        interval_count: { type: 'integer', minimum: 1, maximum: 365 },
+        weekdays: {
+          type: ['array', 'null'],
+          items: { type: 'integer', minimum: 1, maximum: 7 },
+          description: 'ISO weekdays 1 (Mon)–7 (Sun) for weekly jobs.',
+        },
+        day_of_month: { type: ['integer', 'null'], minimum: 1, maximum: 31 },
+        month_of_year: { type: ['integer', 'null'], minimum: 1, maximum: 12 },
+        month_end_policy: { type: 'string', enum: ['clamp', 'last_day', 'skip'] },
+        local_run_time: { type: 'string', description: 'HH:MM or HH:MM:SS (default 09:00:00).' },
+        timezone: { type: 'string', description: 'IANA timezone (defaults to organisation timezone).' },
+        start_on: { type: ['string', 'null'], description: 'YYYY-MM-DD' },
+        end_on: { type: ['string', 'null'], description: 'YYYY-MM-DD or null' },
+        max_occurrences: { type: ['integer', 'null'], minimum: 1 },
+        delivery_channel: {
+          type: 'string',
+          enum: ['auto', 'in_app', 'email', 'both'],
+          description:
+            'auto (default: in-app message + notification, plus Agent Email if provisioned), in_app, email, or both.',
+        },
+        thread_mode: {
+          type: 'string',
+          enum: ['reuse_thread', 'new_thread'],
+          description: 'Reuse one Assistant thread across runs (default for recurring) or start a new thread each run.',
+        },
+      },
+      required: ['name', 'prompt', 'schedule_type'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'update_assistant_job',
+    description:
+      'Update, pause, resume, or cancel a scheduled AI Assistant job. Requires version for If-Match.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', format: 'uuid' },
+        version: { type: 'integer', minimum: 1 },
+        name: { type: 'string', minLength: 1, maxLength: 160 },
+        prompt: { type: 'string', minLength: 1, maxLength: 8000 },
+        schedule_type: { type: 'string', enum: ['once', 'recurring'] },
+        status: { type: 'string', enum: ['active', 'paused', 'cancelled'] },
+        run_at: { type: ['string', 'null'] },
+        frequency: { type: ['string', 'null'], enum: ['hourly', 'daily', 'weekly', 'monthly', 'yearly'] },
+        interval_count: { type: 'integer', minimum: 1, maximum: 365 },
+        weekdays: { type: ['array', 'null'], items: { type: 'integer', minimum: 1, maximum: 7 } },
+        day_of_month: { type: ['integer', 'null'], minimum: 1, maximum: 31 },
+        month_of_year: { type: ['integer', 'null'], minimum: 1, maximum: 12 },
+        month_end_policy: { type: 'string', enum: ['clamp', 'last_day', 'skip'] },
+        local_run_time: { type: 'string' },
+        timezone: { type: 'string' },
+        start_on: { type: ['string', 'null'] },
+        end_on: { type: ['string', 'null'] },
+        max_occurrences: { type: ['integer', 'null'], minimum: 1 },
+        delivery_channel: { type: 'string', enum: ['auto', 'in_app', 'email', 'both'] },
+        thread_mode: { type: 'string', enum: ['reuse_thread', 'new_thread'] },
+      },
+      required: ['id', 'version'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'delete_assistant_job',
+    description: 'Delete/cancel one of the current user’s scheduled AI Assistant jobs. Requires version for If-Match.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', format: 'uuid' },
+        version: { type: 'integer', minimum: 1 },
+      },
+      required: ['id', 'version'],
       additionalProperties: false,
     },
   },
@@ -2007,6 +2369,116 @@ export async function callExtendedTool(
       return toolSuccess(payload)
     }
 
+    case 'create_document_folder': {
+      const payload = await createDocumentFolderForMcp(
+        db,
+        orgId,
+        role,
+        auth.userId,
+        {
+          entityType: requireString(args, 'entity_type'),
+          entityId: typeof args.entity_id === 'string' ? args.entity_id : undefined,
+          name: typeof args.name === 'string' ? args.name : undefined,
+          folderPath: typeof args.folder_path === 'string' ? args.folder_path : undefined,
+          parentId: typeof args.parent_id === 'string' ? args.parent_id : null,
+        },
+        requestId,
+      )
+      return toolSuccess(payload)
+    }
+
+    case 'upload_document': {
+      const payload = await uploadDocumentForMcp(
+        db,
+        orgId,
+        role,
+        auth.userId,
+        {
+          entityType: requireString(args, 'entity_type'),
+          entityId: typeof args.entity_id === 'string' ? args.entity_id : undefined,
+          name: requireString(args, 'name'),
+          category: typeof args.category === 'string' ? args.category : undefined,
+          mimeType: typeof args.mime_type === 'string' ? args.mime_type : undefined,
+          notes: typeof args.notes === 'string' ? args.notes : null,
+          folderId: typeof args.folder_id === 'string' ? args.folder_id : null,
+          folderPath: typeof args.folder_path === 'string' ? args.folder_path : null,
+          createFolders: typeof args.create_folders === 'boolean' ? args.create_folders : true,
+          contentText: typeof args.content_text === 'string' ? args.content_text : undefined,
+          contentBase64: typeof args.content_base64 === 'string' ? args.content_base64 : undefined,
+        },
+        requestId,
+      )
+      return toolSuccess(payload)
+    }
+
+    case 'create_document_upload_url': {
+      const sizeBytes = args.size_bytes
+      if (typeof sizeBytes !== 'number' || !Number.isInteger(sizeBytes)) {
+        throw new ApiError(422, 'VALIDATION_ERROR', 'size_bytes must be an integer', {
+          size_bytes: 'Required integer',
+        })
+      }
+      const payload = await createDocumentUploadUrlForMcp(
+        db,
+        orgId,
+        role,
+        auth.userId,
+        {
+          entityType: requireString(args, 'entity_type'),
+          entityId: typeof args.entity_id === 'string' ? args.entity_id : undefined,
+          name: requireString(args, 'name'),
+          category: typeof args.category === 'string' ? args.category : undefined,
+          mimeType: typeof args.mime_type === 'string' ? args.mime_type : undefined,
+          sizeBytes,
+          sha256: requireString(args, 'sha256'),
+          notes: typeof args.notes === 'string' ? args.notes : null,
+          folderId: typeof args.folder_id === 'string' ? args.folder_id : null,
+          folderPath: typeof args.folder_path === 'string' ? args.folder_path : null,
+          createFolders: typeof args.create_folders === 'boolean' ? args.create_folders : true,
+        },
+        requestId,
+      )
+      return toolSuccess(payload)
+    }
+
+    case 'finalize_document_upload': {
+      const payload = await finalizeDocumentUploadForMcp(
+        db,
+        orgId,
+        role,
+        auth.userId,
+        {
+          documentId: requireString(args, 'document_id'),
+          expectedSizeBytes: typeof args.expected_size_bytes === 'number'
+            ? args.expected_size_bytes
+            : null,
+          expectedSha256: typeof args.expected_sha256 === 'string' ? args.expected_sha256 : null,
+        },
+        requestId,
+      )
+      return toolSuccess(payload)
+    }
+
+    case 'move_document': {
+      const payload = await moveDocumentForMcp(
+        db,
+        orgId,
+        role,
+        auth.userId,
+        {
+          documentId: requireString(args, 'id'),
+          version: requireVersion(args),
+          entityType: requireString(args, 'entity_type'),
+          entityId: typeof args.entity_id === 'string' ? args.entity_id : undefined,
+          folderId: typeof args.folder_id === 'string' ? args.folder_id : null,
+          folderPath: typeof args.folder_path === 'string' ? args.folder_path : null,
+          createFolders: typeof args.create_folders === 'boolean' ? args.create_folders : true,
+        },
+        requestId,
+      )
+      return toolSuccess(payload)
+    }
+
     case 'list_playbooks': {
       const path = `/api/v1/playbooks${optionalQuery(args, ['limit', 'is_active'])}`
       const response = await handlePlaybooks(
@@ -2045,6 +2517,96 @@ export async function callExtendedTool(
         '/api/v1/me/notifications',
         orgId,
         role,
+        requestId,
+      )
+      return await toolResultFromHttp(response)
+    }
+
+    case 'list_assistant_jobs': {
+      if (auth.actorType === 'api_key') {
+        throw new ApiError(403, 'FORBIDDEN', 'API keys cannot access scheduled assistant jobs')
+      }
+      const path = `/api/v1/assistant/jobs${optionalQuery(args, ['status', 'limit'])}`
+      const response = await handleAssistantJobs(
+        syntheticRequest('GET', path),
+        db,
+        '/api/v1/assistant/jobs',
+        orgId,
+        role,
+        membership.id,
+        requestId,
+      )
+      return await toolResultFromHttp(response)
+    }
+
+    case 'get_assistant_job': {
+      if (auth.actorType === 'api_key') {
+        throw new ApiError(403, 'FORBIDDEN', 'API keys cannot access scheduled assistant jobs')
+      }
+      const id = parseUuid(requireString(args, 'id'), 'id')
+      const path = `/api/v1/assistant/jobs/${id}`
+      const response = await handleAssistantJobs(
+        syntheticRequest('GET', path),
+        db,
+        path,
+        orgId,
+        role,
+        membership.id,
+        requestId,
+      )
+      return await toolResultFromHttp(response)
+    }
+
+    case 'create_assistant_job': {
+      if (auth.actorType === 'api_key') {
+        throw new ApiError(403, 'FORBIDDEN', 'API keys cannot schedule assistant jobs')
+      }
+      const response = await handleAssistantJobs(
+        syntheticRequest('POST', '/api/v1/assistant/jobs', args),
+        db,
+        '/api/v1/assistant/jobs',
+        orgId,
+        role,
+        membership.id,
+        requestId,
+      )
+      return await toolResultFromHttp(response)
+    }
+
+    case 'update_assistant_job': {
+      if (auth.actorType === 'api_key') {
+        throw new ApiError(403, 'FORBIDDEN', 'API keys cannot modify scheduled assistant jobs')
+      }
+      const id = parseUuid(requireString(args, 'id'), 'id')
+      const version = requireVersion(args)
+      const { id: _id, version: _version, ...patch } = args
+      const path = `/api/v1/assistant/jobs/${id}`
+      const response = await handleAssistantJobs(
+        syntheticRequest('PATCH', path, patch, { 'if-match': `"${version}"` }),
+        db,
+        path,
+        orgId,
+        role,
+        membership.id,
+        requestId,
+      )
+      return await toolResultFromHttp(response)
+    }
+
+    case 'delete_assistant_job': {
+      if (auth.actorType === 'api_key') {
+        throw new ApiError(403, 'FORBIDDEN', 'API keys cannot delete scheduled assistant jobs')
+      }
+      const id = parseUuid(requireString(args, 'id'), 'id')
+      const version = requireVersion(args)
+      const path = `/api/v1/assistant/jobs/${id}`
+      const response = await handleAssistantJobs(
+        syntheticRequest('DELETE', path, undefined, { 'if-match': `"${version}"` }),
+        db,
+        path,
+        orgId,
+        role,
+        membership.id,
         requestId,
       )
       return await toolResultFromHttp(response)

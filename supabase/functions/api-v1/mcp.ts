@@ -9,6 +9,7 @@ import {
   ApiError,
   errorResponse,
   jsonResponse,
+  MCP_UPLOAD_JSON_BODY_MAX_BYTES,
   parseUuid,
   TRANSCRIPT_JSON_BODY_MAX_BYTES,
 } from './http.ts'
@@ -3452,12 +3453,22 @@ export async function handleMcp(
     )
   }
 
-  const raw = await req.text()
-  if (new TextEncoder().encode(raw).byteLength > TRANSCRIPT_JSON_BODY_MAX_BYTES) {
+  const declaredLength = Number(req.headers.get('content-length') ?? 0)
+  if (Number.isFinite(declaredLength) && declaredLength > MCP_UPLOAD_JSON_BODY_MAX_BYTES) {
     throw new ApiError(
       413,
       'PAYLOAD_TOO_LARGE',
-      `Request body exceeds ${TRANSCRIPT_JSON_BODY_MAX_BYTES} bytes`,
+      `Request body exceeds ${MCP_UPLOAD_JSON_BODY_MAX_BYTES} bytes`,
+    )
+  }
+
+  const raw = await req.text()
+  const rawBytes = new TextEncoder().encode(raw).byteLength
+  if (rawBytes > MCP_UPLOAD_JSON_BODY_MAX_BYTES) {
+    throw new ApiError(
+      413,
+      'PAYLOAD_TOO_LARGE',
+      `Request body exceeds ${MCP_UPLOAD_JSON_BODY_MAX_BYTES} bytes`,
     )
   }
   let parsed: unknown
@@ -3468,6 +3479,20 @@ export async function handleMcp(
   }
 
   const message = parseJsonRpcRequest(parsed)
+  const isUploadToolCall =
+    message.method === 'tools/call' &&
+    typeof message.params === 'object' &&
+    message.params !== null &&
+    !Array.isArray(message.params) &&
+    (message.params as { name?: unknown }).name === 'upload_document'
+
+  if (!isUploadToolCall && rawBytes > TRANSCRIPT_JSON_BODY_MAX_BYTES) {
+    throw new ApiError(
+      413,
+      'PAYLOAD_TOO_LARGE',
+      `Request body exceeds ${TRANSCRIPT_JSON_BODY_MAX_BYTES} bytes`,
+    )
+  }
   const headerMethod = req.headers.get('mcp-method')
   if (headerMethod && message.method && headerMethod !== message.method) {
     throw new ApiError(

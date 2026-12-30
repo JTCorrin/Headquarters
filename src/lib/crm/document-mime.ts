@@ -13,6 +13,7 @@ const MIME_BY_EXTENSION: Record<string, string> = {
 	heic: 'image/heic',
 	heif: 'image/heif',
 	txt: 'text/plain',
+	md: 'text/markdown',
 	csv: 'text/csv',
 	vtt: 'text/vtt',
 	rtf: 'application/rtf',

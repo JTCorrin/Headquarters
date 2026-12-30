@@ -37,6 +37,10 @@
 				return 'New email';
 			case 'timeline.mention':
 				return 'Mentioned you';
+			case 'assistant.job_completed':
+				return 'Scheduled job';
+			case 'assistant.job_failed':
+				return 'Scheduled job failed';
 			default:
 				return 'Notification';
 		}

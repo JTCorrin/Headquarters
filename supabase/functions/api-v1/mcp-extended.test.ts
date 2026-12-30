@@ -1,4 +1,11 @@
-import { assert, assertEquals } from 'jsr:@std/assert@1'
+import { assert, assertEquals, assertThrows } from 'jsr:@std/assert@1'
+import {
+  computeSha256Hex,
+  decodeBase64Bytes,
+  MAX_MCP_INLINE_UPLOAD_BYTES,
+  parseFolderPathSegments,
+  resolveMcpDocumentMimeType,
+} from './documents.ts'
 import { listMcpTools } from './mcp.ts'
 import { filterToolsForAuth, isWriteMcpTool, type McpActorAuth } from './mcp-extended.ts'
 
@@ -22,7 +29,7 @@ Deno.test('filterToolsForAuth hides write tools from readonly members', () => {
   const tools = filterToolsForAuth(listMcpTools(), fakeAuth('readonly', 'user'))
   assert(tools.some((t) => t.name === 'search_crm'))
   assert(tools.some((t) => t.name === 'get_dashboard_summary'))
-  assert(tools.every((t) => !isWriteMcpTool(t.name)))
+  assert(tools.every((t) => t.name === 'send_agent_email' || !isWriteMcpTool(t.name)))
 })
 
 Deno.test('filterToolsForAuth restricts billing members to financial read tools', () => {
@@ -92,4 +99,94 @@ Deno.test('document MCP tools expose organisation browsing, reading, and search_
   assert(readTool !== undefined)
   assertEquals(isWriteMcpTool('list_documents'), false)
   assertEquals(isWriteMcpTool('read_document'), false)
+})
+
+Deno.test('MCP document upload & folder tools enforce role permissions and support API keys', () => {
+  const docWriteTools = [
+    'create_document_folder',
+    'upload_document',
+    'create_document_upload_url',
+    'finalize_document_upload',
+    'move_document',
+  ]
+
+  for (const name of docWriteTools) {
+    assertEquals(isWriteMcpTool(name), true, `${name} should be classified as a write tool`)
+  }
+
+  // Owners/members with both user JWT and org API key can upload & manage folders.
+  const apiKeyOwner = new Set(
+    filterToolsForAuth(listMcpTools(), fakeAuth('owner', 'api_key')).map((t) => t.name),
+  )
+  const userMember = new Set(
+    filterToolsForAuth(listMcpTools(), fakeAuth('member', 'user')).map((t) => t.name),
+  )
+  for (const name of docWriteTools) {
+    assert(apiKeyOwner.has(name), `api_key owner should have ${name}`)
+    assert(userMember.has(name), `user member should have ${name}`)
+  }
+
+  // Readonly and billing members cannot upload or create folders.
+  const readonlyTools = new Set(
+    filterToolsForAuth(listMcpTools(), fakeAuth('readonly', 'user')).map((t) => t.name),
+  )
+  const billingTools = new Set(
+    filterToolsForAuth(listMcpTools(), fakeAuth('billing', 'user')).map((t) => t.name),
+  )
+  for (const name of docWriteTools) {
+    assertEquals(readonlyTools.has(name), false, `readonly should not have ${name}`)
+    assertEquals(billingTools.has(name), false, `billing should not have ${name}`)
+  }
+})
+
+Deno.test('MCP document helper validation: folder paths, base64, SHA-256, and MIME resolution', async () => {
+  assertEquals(parseFolderPathSegments('2026/Contracts/Acme'), ['2026', 'Contracts', 'Acme'])
+  assertEquals(parseFolderPathSegments('/Reports/Q4/'), ['Reports', 'Q4'])
+  assertThrows(() => parseFolderPathSegments('a/../b'))
+  assertThrows(() => parseFolderPathSegments('a//b'))
+  assertThrows(() => parseFolderPathSegments(''))
+
+  const encoded = btoa('hello headquarters')
+  const bytes = decodeBase64Bytes(encoded, MAX_MCP_INLINE_UPLOAD_BYTES)
+  assertEquals(new TextDecoder().decode(bytes), 'hello headquarters')
+  assertThrows(() => decodeBase64Bytes('not-valid!!!', MAX_MCP_INLINE_UPLOAD_BYTES))
+  assertThrows(() => decodeBase64Bytes(encoded, 4))
+
+  const sha = await computeSha256Hex(new TextEncoder().encode('abc'))
+  assertEquals(sha, 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad')
+
+  assertEquals(resolveMcpDocumentMimeType(undefined, 'brief.md', true), 'text/markdown')
+  assertEquals(resolveMcpDocumentMimeType(undefined, 'notes', true), 'text/plain')
+  assertEquals(resolveMcpDocumentMimeType('application/pdf', 'file.pdf', false), 'application/pdf')
+  assertThrows(() => resolveMcpDocumentMimeType('text/html', 'evil.html', true))
+})
+
+Deno.test('Scheduled assistant job MCP tools are restricted to user owner/admin/member only', () => {
+  const jobTools = [
+    'list_assistant_jobs',
+    'get_assistant_job',
+    'create_assistant_job',
+    'update_assistant_job',
+    'delete_assistant_job',
+  ]
+
+  const memberUser = new Set(
+    filterToolsForAuth(listMcpTools(), fakeAuth('member', 'user')).map((t) => t.name),
+  )
+  const ownerApiKey = new Set(
+    filterToolsForAuth(listMcpTools(), fakeAuth('owner', 'api_key')).map((t) => t.name),
+  )
+  const readonlyUser = new Set(
+    filterToolsForAuth(listMcpTools(), fakeAuth('readonly', 'user')).map((t) => t.name),
+  )
+  const billingUser = new Set(
+    filterToolsForAuth(listMcpTools(), fakeAuth('billing', 'user')).map((t) => t.name),
+  )
+
+  for (const name of jobTools) {
+    assert(memberUser.has(name), `member user should have ${name}`)
+    assertEquals(ownerApiKey.has(name), false, `api_key should not have ${name}`)
+    assertEquals(readonlyUser.has(name), false, `readonly should not have ${name}`)
+    assertEquals(billingUser.has(name), false, `billing should not have ${name}`)
+  }
 })

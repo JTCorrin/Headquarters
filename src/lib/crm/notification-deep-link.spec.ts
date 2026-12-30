@@ -51,4 +51,37 @@ describe('notificationDeepLink', () => {
 			)
 		).toBeNull();
 	});
+
+	it('links assistant job completion notification directly to the assistant thread', () => {
+		expect(
+			notificationDeepLink(
+				row({
+					kind: 'assistant.job_completed',
+					source_type: 'assistant_job_run',
+					source_id: 'run-1',
+					payload: {
+						job_id: 'job-1',
+						run_id: 'run-1',
+						thread_id: 'thread-42'
+					}
+				})
+			)
+		).toBe('/?thread=thread-42');
+	});
+
+	it('falls back to opening the scheduled jobs drawer when no thread_id is present', () => {
+		expect(
+			notificationDeepLink(
+				row({
+					kind: 'assistant.job_failed',
+					source_type: 'assistant_job_run',
+					source_id: 'run-2',
+					payload: {
+						job_id: 'job-9',
+						run_id: 'run-2'
+					}
+				})
+			)
+		).toBe('/?jobs=1&job=job-9');
+	});
 });
