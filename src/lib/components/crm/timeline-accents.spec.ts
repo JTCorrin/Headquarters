@@ -31,8 +31,10 @@ describe('renderTimelineMarkdown', () => {
 		expect(html).toContain('&quot;onpointerover');
 	});
 
-	it('renders list items and paragraphs', () => {
-		const html = renderTimelineMarkdown('- one\n- two\n\nplain');
+	it('renders list items, headings, and paragraphs', () => {
+		const html = renderTimelineMarkdown('## Next Steps\n- one\n- two\n\nplain');
+		expect(html).toContain('Next Steps');
+		expect(html).toContain('font-semibold');
 		expect(html).toContain('<li>one</li>');
 		expect(html).toContain('<li>two</li>');
 		expect(html).toContain('<p class="my-0.5">plain</p>');

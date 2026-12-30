@@ -410,7 +410,8 @@ const TOOLS: ToolDef[] = [
   },
   {
     name: 'add_timeline_note',
-    description: 'Add a timeline note on a contact, lead, client, quote, invoice, or bill.',
+    description:
+      'Add a timeline note on a contact, lead, client, quote, invoice, or bill. The body supports Markdown (**bold**, *italic*, `code`, bullet lists `- item`, headings, and [links](https://...)).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -420,7 +421,10 @@ const TOOLS: ToolDef[] = [
         },
         entity_id: { type: 'string', format: 'uuid' },
         title: { type: 'string' },
-        body: { type: 'string' },
+        body: {
+          type: 'string',
+          description: 'Optional Markdown-formatted body text.',
+        },
         kind: {
           type: 'string',
           enum: [
@@ -437,6 +441,39 @@ const TOOLS: ToolDef[] = [
         payload: { type: 'object' },
       },
       required: ['entity_type', 'entity_id', 'title'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'update_timeline_note',
+    description:
+      'Edit an existing user/agent-posted timeline note (PATCH /api/v1/timeline-events/{id}). Requires version for If-Match (read it via list_entity_timeline or list_org_timeline). Records an audit trail entry (before/after) in audit_events and stamps updated_at. System-generated events (e.g. conversion) cannot be edited. The body supports Markdown.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', format: 'uuid' },
+        version: { type: 'integer', minimum: 1 },
+        title: { type: 'string', minLength: 1, maxLength: 200 },
+        body: {
+          type: ['string', 'null'],
+          description: 'Updated Markdown-formatted body text (or null to clear).',
+        },
+        kind: {
+          type: 'string',
+          enum: [
+            'note',
+            'email',
+            'call',
+            'payment',
+            'document',
+            'status',
+            'meeting',
+            'task',
+          ],
+        },
+        payload: { type: 'object' },
+      },
+      required: ['id', 'version'],
       additionalProperties: false,
     },
   },
@@ -2325,6 +2362,25 @@ export async function callTool(
       }
       const response = await handleTimelineEvents(
         syntheticRequest('POST', path, body),
+        db,
+        path,
+        orgId,
+        membership.role,
+        auth.userId,
+        requestId,
+        mcpActorContext(auth),
+      )
+      return await toolResultFromHttp(response)
+    }
+    case 'update_timeline_note': {
+      const id = parseUuid(requireString(args, 'id'), 'id')
+      const version = requireVersion(args)
+      const { id: _id, version: _version, ...patch } = args
+      const path = `/api/v1/timeline-events/${id}`
+      const response = await handleTimelineEvents(
+        syntheticRequest('PATCH', path, patch, {
+          'if-match': `"${version}"`,
+        }),
         db,
         path,
         orgId,

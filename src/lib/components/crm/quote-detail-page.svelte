@@ -10,7 +10,7 @@
 	import QuoteForm from './quote-form.svelte';
 	import LineItemFormDrawer from './line-item-form-drawer.svelte';
 	import LineItemsTable, { type LineItemRow } from './line-items-table.svelte';
-	import Timeline, { type TimelineEvent } from './timeline.svelte';
+	import Timeline, { type TimelineEvent, type TimelineEventEditPatch } from './timeline.svelte';
 	import type { TimelineComposerSubmit } from './timeline-composer.svelte';
 	import DocumentPdfPreview from './document-pdf-preview.svelte';
 	import { Button } from '$lib/components/ui/button/index.js';
@@ -54,6 +54,7 @@
 		onDelete?: () => void | Promise<void>;
 		onSaveQuote?: () => boolean | void | Promise<boolean | void>;
 		onTimelineAdd?: (event: TimelineComposerSubmit) => void | Promise<void>;
+		onTimelineEdit?: (event: TimelineEvent, patch: TimelineEventEditPatch) => void | Promise<void>;
 		clientOptions?: import('$lib/schemas/quote.js').QuoteClientOption[];
 		contactOptions?: QuoteContactOption[];
 		readonly?: boolean;
@@ -92,6 +93,7 @@
 		onDelete,
 		onSaveQuote,
 		onTimelineAdd,
+		onTimelineEdit,
 		clientOptions = [],
 		contactOptions = [],
 		readonly = false,
@@ -284,6 +286,7 @@
 						composable
 						{composerActor}
 						onAdd={onTimelineAdd}
+						onEdit={onTimelineEdit}
 						emptyMessage="No quote activity yet."
 						class="self-start rounded-3xl bg-card p-4 ring-1 ring-foreground/5 dark:ring-foreground/10"
 					/>

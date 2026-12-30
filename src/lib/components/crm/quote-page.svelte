@@ -19,7 +19,11 @@
 		toQuoteUpdateBody
 	} from '$lib/api/v1/mappers.js';
 	import type { ApiQuoteDocument, ApiTaxRate } from '$lib/api/v1/types.js';
-	import { createEntityTimelineEvent, loadEntityTimeline } from '$lib/crm/entity-timeline.js';
+	import {
+		createEntityTimelineEvent,
+		loadEntityTimeline,
+		updateEntityTimelineEvent
+	} from '$lib/crm/entity-timeline.js';
 	import { centsToAmountString } from '$lib/money.js';
 	import { formatOrgLetterheadLines, loadOrgLogoDataUrl } from '$lib/org/branding.js';
 	import { appNavGroups } from '$lib/org/nav.js';
@@ -42,7 +46,7 @@
 	import type { LineItemRow } from './line-items-table.svelte';
 	import type { ResourceViewState } from './resource-state-banner.svelte';
 	import type { TimelineComposerSubmit } from './timeline-composer.svelte';
-	import type { TimelineEvent } from './timeline.svelte';
+	import type { TimelineEvent, TimelineEventEditPatch } from './timeline.svelte';
 	import AppShell from './app-shell.svelte';
 	import QuoteDetailPage from './quote-detail-page.svelte';
 	import ResourceStateBanner from './resource-state-banner.svelte';
@@ -493,6 +497,11 @@
 		timelineEvents = [created, ...timelineEvents.filter((event) => event.id !== created.id)];
 	}
 
+	async function onTimelineEdit(event: TimelineEvent, patch: TimelineEventEditPatch) {
+		const updated = await updateEntityTimelineEvent(api, event.id, event.version ?? 1, patch);
+		timelineEvents = timelineEvents.map((row) => (row.id === updated.id ? updated : row));
+	}
+
 	async function onConvert() {
 		if (!quote || !canConvert) return;
 		const epoch = captureEpoch();
@@ -607,6 +616,7 @@
 						{onConvert}
 						onDelete={canSend && canMutateCrmRecords(role) ? onDelete : undefined}
 						{onTimelineAdd}
+						onTimelineEdit={canMutateCrmRecords(role) ? onTimelineEdit : undefined}
 						showNav={false}
 						class="min-h-0 flex-1"
 					/>

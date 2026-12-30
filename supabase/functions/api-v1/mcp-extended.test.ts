@@ -8,6 +8,7 @@ import {
 } from './documents.ts'
 import { listMcpTools } from './mcp.ts'
 import { filterToolsForAuth, isWriteMcpTool, type McpActorAuth } from './mcp-extended.ts'
+import { validateTimelineNotePatchBody } from './timeline-events.ts'
 
 const ORG_ID = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
 
@@ -189,4 +190,40 @@ Deno.test('Scheduled assistant job MCP tools are restricted to user owner/admin/
     assertEquals(readonlyUser.has(name), false, `readonly should not have ${name}`)
     assertEquals(billingUser.has(name), false, `billing should not have ${name}`)
   }
+})
+
+Deno.test('update_timeline_note MCP tool & patch validation enforce permissions and fields', () => {
+  assertEquals(isWriteMcpTool('update_timeline_note'), true)
+
+  const apiKeyMember = new Set(
+    filterToolsForAuth(listMcpTools(), fakeAuth('member', 'api_key')).map((t) => t.name),
+  )
+  const userOwner = new Set(
+    filterToolsForAuth(listMcpTools(), fakeAuth('owner', 'user')).map((t) => t.name),
+  )
+  const readonlyUser = new Set(
+    filterToolsForAuth(listMcpTools(), fakeAuth('readonly', 'user')).map((t) => t.name),
+  )
+  const billingUser = new Set(
+    filterToolsForAuth(listMcpTools(), fakeAuth('billing', 'user')).map((t) => t.name),
+  )
+
+  assert(apiKeyMember.has('update_timeline_note'))
+  assert(userOwner.has('update_timeline_note'))
+  assertEquals(readonlyUser.has('update_timeline_note'), false)
+  assertEquals(billingUser.has('update_timeline_note'), false)
+
+  const bodyOnly = validateTimelineNotePatchBody({ body: '## Summary\n- **Fixed** markdown' })
+  assertEquals(bodyOnly.hasBody, true)
+  assertEquals(bodyOnly.body, '## Summary\n- **Fixed** markdown')
+  assertEquals(bodyOnly.title, undefined)
+
+  const clearBody = validateTimelineNotePatchBody({ body: null })
+  assertEquals(clearBody.hasBody, true)
+  assertEquals(clearBody.body, null)
+
+  assertThrows(() => validateTimelineNotePatchBody({}))
+  assertThrows(() => validateTimelineNotePatchBody({ kind: 'conversion' }))
+  assertThrows(() => validateTimelineNotePatchBody({ title: '   ' }))
+  assertThrows(() => validateTimelineNotePatchBody({ entity_id: 'nope' }))
 })

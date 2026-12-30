@@ -34,6 +34,7 @@ import type {
 	ApiTimelineEvent,
 	ApiTimelineEventCreateBody,
 	ApiTimelineEventListParams,
+	ApiTimelineEventUpdateBody,
 	ApiDocumentFinalizeBody,
 	ApiDocumentFolderCreateBody,
 	ApiDocumentFolderPatchBody,
@@ -929,6 +930,12 @@ export interface TimelineEventsEndpoints {
 		entityType: ApiTimelineEntityType,
 		entityId: string,
 		body: ApiTimelineEventCreateBody,
+		signal?: AbortSignal
+	): Promise<ApiTimelineEvent>;
+	update(
+		id: string,
+		version: number,
+		body: ApiTimelineEventUpdateBody,
 		signal?: AbortSignal
 	): Promise<ApiTimelineEvent>;
 }

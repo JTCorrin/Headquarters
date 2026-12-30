@@ -2303,9 +2303,9 @@ export type ApiTimelineEntityType = 'contact' | 'lead' | 'client' | 'quote' | 'i
 export type ApiTimelineEventKind =
 	'note' | 'email' | 'call' | 'payment' | 'document' | 'status' | 'meeting' | 'task' | 'conversion';
 
-export type ApiTimelineActorType = 'user' | 'agent' | 'system' | 'integration';
+export type ApiTimelineActorType = 'user' | 'agent' | 'system' | 'integration' | 'api_key';
 
-/** Row from `GET/POST …/timeline-events` (dictionary §9.1). */
+/** Row from `GET/POST/PATCH …/timeline-events` (dictionary §9.1). */
 export interface ApiTimelineEvent {
 	id: string;
 	org_id: string;
@@ -2322,6 +2322,10 @@ export interface ApiTimelineEvent {
 	payload: Record<string, unknown>;
 	occurred_at: string;
 	created_at: string;
+	updated_at?: string | null;
+	updated_by_type?: ApiTimelineActorType | (string & {}) | null;
+	updated_by_id?: string | null;
+	version?: number;
 }
 
 /** Body for `POST /api/v1/entities/{type}/{id}/timeline-events`. Default `kind=note`; rejects `conversion`. */
@@ -2330,6 +2334,14 @@ export interface ApiTimelineEventCreateBody {
 	body?: string | null;
 	kind?: Exclude<ApiTimelineEventKind, 'conversion'>;
 	/** Render metadata (e.g. accent, icon) and Mentions-BE fan-out. */
+	payload?: Record<string, unknown>;
+}
+
+/** Body for `PATCH /api/v1/timeline-events/{id}`. */
+export interface ApiTimelineEventUpdateBody {
+	title?: string;
+	body?: string | null;
+	kind?: Exclude<ApiTimelineEventKind, 'conversion'>;
 	payload?: Record<string, unknown>;
 }
 

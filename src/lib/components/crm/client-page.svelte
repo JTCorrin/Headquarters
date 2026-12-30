@@ -25,7 +25,11 @@
 		loadEntityEmailTab,
 		type EntityEmailTabState
 	} from '$lib/crm/entity-email-tab.js';
-	import { createEntityTimelineEvent, loadEntityTimeline } from '$lib/crm/entity-timeline.js';
+	import {
+		createEntityTimelineEvent,
+		loadEntityTimeline,
+		updateEntityTimelineEvent
+	} from '$lib/crm/entity-timeline.js';
 	import { appNavGroups } from '$lib/org/nav.js';
 	import type { OrgSession } from '$lib/org/session.svelte.js';
 	import { clientFormSchema, type ClientFormData } from '$lib/schemas/client.js';
@@ -38,7 +42,7 @@
 	import type { MoneySummaryItem } from './money-summary.svelte';
 	import type { ResourceViewState } from './resource-state-banner.svelte';
 	import type { TimelineComposerSubmit } from './timeline-composer.svelte';
-	import type { TimelineEvent } from './timeline.svelte';
+	import type { TimelineEvent, TimelineEventEditPatch } from './timeline.svelte';
 	import AppShell from './app-shell.svelte';
 	import ClientProfilePage from './client-profile-page.svelte';
 	import ResourceStateBanner from './resource-state-banner.svelte';
@@ -301,6 +305,11 @@
 		timelineEvents = [created, ...timelineEvents.filter((event) => event.id !== created.id)];
 	}
 
+	async function onTimelineEdit(event: TimelineEvent, patch: TimelineEventEditPatch) {
+		const updated = await updateEntityTimelineEvent(api, event.id, event.version ?? 1, patch);
+		timelineEvents = timelineEvents.map((row) => (row.id === updated.id ? updated : row));
+	}
+
 	async function onDraftResponse(payload: {
 		messageId: string;
 		tone: 'warm' | 'neutral' | 'firm';
@@ -465,6 +474,7 @@
 						{moneyItems}
 						clientId={client.id}
 						{onTimelineAdd}
+						onTimelineEdit={canMutateCrmRecords(role) ? onTimelineEdit : undefined}
 						{onAddToTimeline}
 						{onSendReply}
 						{onSendNew}

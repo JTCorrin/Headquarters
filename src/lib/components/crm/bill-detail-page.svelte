@@ -16,7 +16,7 @@
 	import LineItemFormDrawer from './line-item-form-drawer.svelte';
 	import LineItemsTable, { type LineItemRow } from './line-items-table.svelte';
 	import DocumentPaymentsPanel from './document-payments-panel.svelte';
-	import Timeline, { type TimelineEvent } from './timeline.svelte';
+	import Timeline, { type TimelineEvent, type TimelineEventEditPatch } from './timeline.svelte';
 	import type { TimelineComposerSubmit } from './timeline-composer.svelte';
 	import DocumentPdfPreview from './document-pdf-preview.svelte';
 	import BillSourceAttachment from './bill-source-attachment.svelte';
@@ -79,6 +79,7 @@
 		onRecordPayment?: () => boolean | void | Promise<boolean | void>;
 		onReversePayment?: (paymentId: string) => void | Promise<void>;
 		onTimelineAdd?: (event: TimelineComposerSubmit) => void | Promise<void>;
+		onTimelineEdit?: (event: TimelineEvent, patch: TimelineEventEditPatch) => void | Promise<void>;
 		onSourceUpload?: (file: File) => void | Promise<void>;
 		onSourceClear?: () => void | Promise<void>;
 		onSourcePreview?: () => void | Promise<void>;
@@ -132,6 +133,7 @@
 		onRecordPayment,
 		onReversePayment,
 		onTimelineAdd,
+		onTimelineEdit,
 		onSourceUpload,
 		onSourceClear,
 		onSourcePreview,
@@ -315,6 +317,7 @@
 						composable
 						{composerActor}
 						onAdd={onTimelineAdd}
+						onEdit={onTimelineEdit}
 						emptyMessage="No bill activity yet."
 						class="self-start rounded-3xl bg-card p-4 ring-1 ring-foreground/5 dark:ring-foreground/10"
 					/>

@@ -1,6 +1,10 @@
 <script lang="ts">
+	import { Button } from '$lib/components/ui/button/index.js';
 	import * as Card from '$lib/components/ui/card/index.js';
+	import { Input } from '$lib/components/ui/input/index.js';
+	import { Textarea } from '$lib/components/ui/textarea/index.js';
 	import { cn } from '$lib/utils.js';
+	import PencilIcon from '@lucide/svelte/icons/pencil';
 	import {
 		timelineKindLabel,
 		timelineKindMarkerClass,
@@ -9,11 +13,17 @@
 	import { renderTimelineMarkdown, timelineAccentMarkerClass } from './timeline-accents.js';
 	import TimelineIcon from './timeline-icon.svelte';
 
+	export interface TimelineEventEditPatch {
+		title: string;
+		body: string | null;
+	}
+
 	export interface TimelineEventCardProps {
 		kind: TimelineEventKind | string;
 		title: string;
 		body?: string;
 		occurredAt: string;
+		editedAt?: string;
 		actor?: string;
 		accent?: string;
 		icon?: string;
@@ -27,6 +37,10 @@
 		highlighted?: boolean;
 		/** Stable id for `?timeline=` deep-links. */
 		eventId?: string;
+		/** Whether this card represents a user/agent-editable timeline note. */
+		editable?: boolean;
+		/** Callback to persist an inline edit. */
+		onEdit?: (patch: TimelineEventEditPatch) => void | Promise<void>;
 		class?: string;
 	}
 
@@ -35,6 +49,7 @@
 		title,
 		body,
 		occurredAt,
+		editedAt,
 		actor,
 		accent,
 		icon,
@@ -43,10 +58,17 @@
 		defaultExpanded = false,
 		highlighted = false,
 		eventId,
+		editable = false,
+		onEdit,
 		class: className
 	}: TimelineEventCardProps = $props();
 
 	let rootEl = $state<HTMLElement | null>(null);
+	let editing = $state(false);
+	let draftTitle = $state('');
+	let draftBody = $state('');
+	let saving = $state(false);
+	let editError = $state<string | null>(null);
 
 	$effect(() => {
 		if (!highlighted || !rootEl) return;
@@ -56,7 +78,45 @@
 	const kindLabel = $derived(timelineKindLabel(kind));
 	const markerClass = $derived(timelineAccentMarkerClass(accent) ?? timelineKindMarkerClass(kind));
 	const hasBody = $derived(!!body?.trim());
-	const looksLikeMarkdown = $derived(!!body && /(\*\*|`|^[-*]\s|\[.+\]\(https?:\/\/)/m.test(body));
+	const looksLikeMarkdown = $derived(
+		!!body && /(\*\*|`|^[-*]\s|^#{1,3}\s|\[.+\]\(https?:\/\/|(^|[^*])\*[^*\n]+\*(?!\*))/m.test(body)
+	);
+	const canEdit = $derived(Boolean(editable && onEdit));
+
+	function startEdit() {
+		draftTitle = title;
+		draftBody = body ?? '';
+		editError = null;
+		editing = true;
+	}
+
+	function cancelEdit() {
+		editing = false;
+		editError = null;
+	}
+
+	async function saveEdit(event: SubmitEvent) {
+		event.preventDefault();
+		if (!onEdit || saving) return;
+		const cleanTitle = draftTitle.trim();
+		if (!cleanTitle) {
+			editError = 'Title is required.';
+			return;
+		}
+		saving = true;
+		editError = null;
+		try {
+			await onEdit({
+				title: cleanTitle,
+				body: draftBody.trim() ? draftBody.trim() : null
+			});
+			editing = false;
+		} catch (error) {
+			editError = error instanceof Error ? error.message : 'Could not save edit.';
+		} finally {
+			saving = false;
+		}
+	}
 </script>
 
 <article
@@ -92,7 +152,7 @@
 			'group-focus-within/timeline-card:-translate-y-0.5 group-focus-within/timeline-card:shadow-lg'
 		)}
 		size="sm"
-		tabindex={hasBody ? 0 : undefined}
+		tabindex={hasBody && !editing ? 0 : undefined}
 	>
 		<Card.Header class="gap-1.5">
 			<div class="flex items-start gap-2">
@@ -104,49 +164,118 @@
 					</span>
 				{/if}
 				<div class="min-w-0 flex-1 space-y-1.5">
-					<p class="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
-						{occurredAt} · {kindLabel}
-						{#if actor}
-							<span class="tracking-normal normal-case"> · {actor}</span>
-						{/if}
-					</p>
-					<Card.Title class="text-base font-semibold">
-						{#if href}
-							<a {href} class="outline-none hover:underline focus-visible:underline">
-								{title}
-							</a>
-						{:else}
-							{title}
-						{/if}
-					</Card.Title>
-					{#if hasBody}
-						<div
-							class={cn(
-								'grid transition-[grid-template-rows,opacity] duration-300 ease-out',
-								defaultExpanded
-									? 'grid-rows-[1fr] opacity-100'
-									: 'grid-rows-[0fr] opacity-70 group-focus-within/timeline-card:grid-rows-[1fr] group-focus-within/timeline-card:opacity-100 group-hover/timeline-card:grid-rows-[1fr] group-hover/timeline-card:opacity-100'
-							)}
-						>
-							<div class="overflow-hidden">
-								{#if looksLikeMarkdown}
-									<div class="pt-1 text-sm leading-relaxed text-muted-foreground [&_a]:underline">
-										<!-- eslint-disable-next-line svelte/no-at-html-tags -->
-										{@html renderTimelineMarkdown(body ?? '')}
-									</div>
-								{:else}
-									<Card.Description class="pt-1 text-sm leading-relaxed">
-										{body}
-									</Card.Description>
-								{/if}
-							</div>
-						</div>
-						{#if !defaultExpanded}
-							<p
-								class="text-[11px] text-muted-foreground transition-opacity duration-200 group-focus-within/timeline-card:opacity-0 group-hover/timeline-card:opacity-0"
+					<div class="flex items-center justify-between gap-2">
+						<p class="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+							{occurredAt} · {kindLabel}
+							{#if actor}
+								<span class="tracking-normal normal-case"> · {actor}</span>
+							{/if}
+							{#if editedAt}
+								<span
+									class="tracking-normal text-muted-foreground/80 normal-case"
+									title={`Last edited ${editedAt}`}
+									data-testid="timeline-event-edited"
+								>
+									· Edited {editedAt}
+								</span>
+							{/if}
+						</p>
+						{#if canEdit && !editing}
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								class="h-6 gap-1 px-1.5 text-[11px] text-muted-foreground opacity-0 transition-opacity group-focus-within/timeline-card:opacity-100 group-hover/timeline-card:opacity-100 hover:text-foreground focus-visible:opacity-100"
+								onclick={startEdit}
+								aria-label="Edit timeline note"
+								data-testid="timeline-event-edit-btn"
 							>
-								Hover to expand
-							</p>
+								<PencilIcon class="size-3" />
+								<span>Edit</span>
+							</Button>
+						{/if}
+					</div>
+
+					{#if editing}
+						<form class="space-y-2 pt-1" onsubmit={saveEdit} data-testid="timeline-event-edit-form">
+							<Input
+								bind:value={draftTitle}
+								placeholder="Note title"
+								maxlength={200}
+								required
+								class="h-8 text-sm font-medium"
+							/>
+							<Textarea
+								bind:value={draftBody}
+								rows={5}
+								maxlength={20000}
+								placeholder="Supports Markdown: **bold**, *italic*, `code`, # headings, - bullet lists, [links](https://...)"
+								class="font-mono text-xs leading-relaxed"
+							/>
+							{#if editError}
+								<p class="text-xs text-destructive" role="alert">{editError}</p>
+							{/if}
+							<div class="flex items-center justify-between gap-2">
+								<span class="text-[11px] text-muted-foreground">
+									Markdown supported · Edit logged to Audit Log
+								</span>
+								<div class="flex items-center gap-1.5">
+									<Button
+										type="button"
+										variant="ghost"
+										size="sm"
+										class="h-7 px-2.5 text-xs"
+										disabled={saving}
+										onclick={cancelEdit}
+									>
+										Cancel
+									</Button>
+									<Button type="submit" size="sm" class="h-7 px-2.5 text-xs" disabled={saving}>
+										{saving ? 'Saving…' : 'Save'}
+									</Button>
+								</div>
+							</div>
+						</form>
+					{:else}
+						<Card.Title class="text-base font-semibold">
+							{#if href}
+								<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
+								<a {href} class="outline-none hover:underline focus-visible:underline">
+									{title}
+								</a>
+							{:else}
+								{title}
+							{/if}
+						</Card.Title>
+						{#if hasBody}
+							<div
+								class={cn(
+									'grid transition-[grid-template-rows,opacity] duration-300 ease-out',
+									defaultExpanded
+										? 'grid-rows-[1fr] opacity-100'
+										: 'grid-rows-[0fr] opacity-70 group-focus-within/timeline-card:grid-rows-[1fr] group-focus-within/timeline-card:opacity-100 group-hover/timeline-card:grid-rows-[1fr] group-hover/timeline-card:opacity-100'
+								)}
+							>
+								<div class="overflow-hidden">
+									{#if looksLikeMarkdown}
+										<div class="pt-1 text-sm leading-relaxed text-muted-foreground [&_a]:underline">
+											<!-- eslint-disable-next-line svelte/no-at-html-tags -->
+											{@html renderTimelineMarkdown(body ?? '')}
+										</div>
+									{:else}
+										<Card.Description class="pt-1 text-sm leading-relaxed">
+											{body}
+										</Card.Description>
+									{/if}
+								</div>
+							</div>
+							{#if !defaultExpanded}
+								<p
+									class="text-[11px] text-muted-foreground transition-opacity duration-200 group-focus-within/timeline-card:opacity-0 group-hover/timeline-card:opacity-0"
+								>
+									Hover to expand
+								</p>
+							{/if}
 						{/if}
 					{/if}
 				</div>

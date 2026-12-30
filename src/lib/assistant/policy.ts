@@ -179,6 +179,7 @@ const TOOL_LABELS: Record<string, string> = {
 	create_task: 'Create task',
 	update_task: 'Update task',
 	add_timeline_note: 'Add timeline note',
+	update_timeline_note: 'Edit timeline note',
 	list_projects: 'List projects',
 	get_project: 'Get project',
 	create_project: 'Create project',

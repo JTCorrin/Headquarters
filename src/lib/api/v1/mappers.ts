@@ -2129,6 +2129,9 @@ export function toTimelineEvent(row: ApiTimelineEvent): TimelineEvent {
 		title: row.title,
 		body: row.body?.trim() ? row.body : undefined,
 		occurredAt: formatTimelineOccurredAt(row.occurred_at),
+		editedAt: row.updated_at ? formatTimelineOccurredAt(row.updated_at) : undefined,
+		version: row.version ?? 1,
+		editable: row.kind !== 'conversion' && row.actor_type !== 'system' && row.source_type === null,
 		actor: timelineActorLabel(row),
 		accent: typeof accent === 'string' ? accent : undefined,
 		// System writers often omit payload.icon — fall back to kind so conversion/status cards aren't bare.

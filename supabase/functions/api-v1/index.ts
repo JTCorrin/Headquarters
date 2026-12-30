@@ -942,7 +942,10 @@ async function routeOrgScoped(
     )
   }
 
-  if (/^\/api\/v1\/entities\/[^/]+\/[^/]+\/timeline-events$/.test(path)) {
+  if (
+    /^\/api\/v1\/entities\/[^/]+\/[^/]+\/timeline-events(?:\/[^/]+)?$/.test(path) ||
+    /^\/api\/v1\/timeline-events\/[^/]+$/.test(path)
+  ) {
     const timelineActor = actorType === 'api_key' && apiKeyId
       ? { actorType: 'api_key' as const, apiKeyId }
       : { actorType: 'user' as const }

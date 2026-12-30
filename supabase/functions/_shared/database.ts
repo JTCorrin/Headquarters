@@ -399,6 +399,10 @@ export type TimelineEventRow = {
   payload: Json
   occurred_at: string
   created_at: string
+  updated_at: string | null
+  updated_by_type: 'user' | 'agent' | 'system' | 'api_key' | null
+  updated_by_id: string | null
+  version: number
 }
 
 export type AuditEventRow = {
@@ -2387,6 +2391,21 @@ export type Database = {
           p_org_id: string
           p_payload?: Json
           p_title: string
+        }
+        Returns: TimelineEventRow
+      }
+      update_timeline_event: {
+        Args: {
+          p_org_id: string
+          p_event_id: string
+          p_expected_version?: number | null
+          p_title?: string | null
+          p_body?: string | null
+          p_has_body?: boolean
+          p_kind?: string | null
+          p_payload?: Json | null
+          p_actor_type?: string | null
+          p_actor_id?: string | null
         }
         Returns: TimelineEventRow
       }

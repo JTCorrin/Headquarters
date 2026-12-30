@@ -6,7 +6,8 @@ import type { ApiTimelineEvent } from '$lib/api/v1/types.js';
 import {
 	createEntityTimelineEvent,
 	loadEntityTimeline,
-	loadOrgTimeline
+	loadOrgTimeline,
+	updateEntityTimelineEvent
 } from './entity-timeline.js';
 
 const sampleRow: ApiTimelineEvent = {
@@ -190,5 +191,65 @@ describe('entity-timeline', () => {
 		});
 
 		await expect(loadOrgTimeline(api)).resolves.toEqual([]);
+	});
+
+	it('patches editable timeline notes with If-Match and maps editedAt/version', async () => {
+		let ifMatchHeader: string | null = null;
+		let patchedBody: unknown = null;
+		const updatedRow: ApiTimelineEvent = {
+			...sampleRow,
+			id: 'cccccccc-cccc-4ddd-8eee-ffffffffffff',
+			kind: 'note',
+			source_type: null,
+			source_id: null,
+			title: 'Updated note',
+			body: '## Summary\n- **Formatted**',
+			updated_at: '2026-12-30T19:15:00.000Z',
+			updated_by_type: 'user',
+			updated_by_id: 'user-1',
+			version: 2
+		};
+		const fetchMock = createMockFetch({
+			'PATCH /api/v1/timeline-events/cccccccc-cccc-4ddd-8eee-ffffffffffff': async (request) => {
+				ifMatchHeader = request.headers.get('if-match');
+				patchedBody = await request.json();
+				return { status: 200, body: { data: updatedRow } };
+			}
+		});
+		const api = createApiV1Client({
+			fetch: fetchMock,
+			getOrgId: () => 'org-1',
+			getAccessToken: async () => 'tok'
+		});
+
+		const updated = await updateEntityTimelineEvent(api, updatedRow.id, 1, {
+			title: 'Updated note',
+			body: '## Summary\n- **Formatted**'
+		});
+		expect(ifMatchHeader).toBe('"1"');
+		expect(patchedBody).toEqual({
+			title: 'Updated note',
+			body: '## Summary\n- **Formatted**'
+		});
+		expect(updated.version).toBe(2);
+		expect(updated.editedAt).toBeTruthy();
+		expect(updated.editable).toBe(true);
+	});
+
+	it('marks conversion and source-backed events as non-editable', async () => {
+		const fetchMock = createMockFetch({
+			'GET /api/v1/entities/quote/quote-1/timeline-events': () => ({
+				status: 200,
+				body: { data: [sampleRow] }
+			})
+		});
+		const api = createApiV1Client({
+			fetch: fetchMock,
+			getOrgId: () => 'org-1',
+			getAccessToken: async () => 'tok'
+		});
+
+		const events = await loadEntityTimeline(api, 'quote', 'quote-1');
+		expect(events[0]?.editable).toBe(false);
 	});
 });

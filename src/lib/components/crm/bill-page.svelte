@@ -22,7 +22,11 @@
 		toVendorCreateBody
 	} from '$lib/api/v1/mappers.js';
 	import type { ApiBillDocument, ApiTaxRate } from '$lib/api/v1/types.js';
-	import { createEntityTimelineEvent, loadEntityTimeline } from '$lib/crm/entity-timeline.js';
+	import {
+		createEntityTimelineEvent,
+		loadEntityTimeline,
+		updateEntityTimelineEvent
+	} from '$lib/crm/entity-timeline.js';
 	import {
 		isBillSourceAttachmentFile,
 		loadBillSourceAttachmentMeta,
@@ -43,7 +47,7 @@
 	import type { LineItemRow } from './line-items-table.svelte';
 	import type { ResourceViewState } from './resource-state-banner.svelte';
 	import type { TimelineComposerSubmit } from './timeline-composer.svelte';
-	import type { TimelineEvent } from './timeline.svelte';
+	import type { TimelineEvent, TimelineEventEditPatch } from './timeline.svelte';
 	import AppShell from './app-shell.svelte';
 	import BillDetailPage from './bill-detail-page.svelte';
 	import ResourceStateBanner from './resource-state-banner.svelte';
@@ -583,6 +587,11 @@
 		timelineEvents = [created, ...timelineEvents.filter((event) => event.id !== created.id)];
 	}
 
+	async function onTimelineEdit(event: TimelineEvent, patch: TimelineEventEditPatch) {
+		const updated = await updateEntityTimelineEvent(api, event.id, event.version ?? 1, patch);
+		timelineEvents = timelineEvents.map((row) => (row.id === updated.id ? updated : row));
+	}
+
 	async function onReceive() {
 		if (!bill || bill.status !== 'draft') return;
 		if (isDirty) {
@@ -978,6 +987,7 @@
 						{onRecordPayment}
 						{onReversePayment}
 						{onTimelineAdd}
+						onTimelineEdit={role !== 'readonly' && role !== 'billing' ? onTimelineEdit : undefined}
 						{sourceAttachment}
 						{sourceAttachmentPending}
 						{sourceAttachmentError}

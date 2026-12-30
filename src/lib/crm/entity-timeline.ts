@@ -1,7 +1,11 @@
 import type { ApiV1Client } from '$lib/api/v1/client.js';
 import { isApiClientError } from '$lib/api/v1/errors.js';
 import { toTimelineEvent, toTimelineEventCreateBody } from '$lib/api/v1/mappers.js';
-import type { ApiTimelineEntityType, ApiTimelineEventListParams } from '$lib/api/v1/types.js';
+import type {
+	ApiTimelineEntityType,
+	ApiTimelineEventListParams,
+	ApiTimelineEventUpdateBody
+} from '$lib/api/v1/types.js';
 import type { TimelineComposerSubmit } from '$lib/components/crm/timeline-composer.svelte';
 import type { TimelineEvent } from '$lib/components/crm/timeline.svelte';
 
@@ -70,5 +74,17 @@ export async function createEntityTimelineEvent(
 		toTimelineEventCreateBody(submit),
 		signal
 	);
+	return toTimelineEvent(row);
+}
+
+/** PATCH an editable timeline note and return the updated card. */
+export async function updateEntityTimelineEvent(
+	api: ApiV1Client,
+	eventId: string,
+	version: number,
+	patch: ApiTimelineEventUpdateBody,
+	signal?: AbortSignal
+): Promise<TimelineEvent> {
+	const row = await api.timelineEvents.update(eventId, version, patch, signal);
 	return toTimelineEvent(row);
 }

@@ -7,12 +7,20 @@
 	import type { TimelineAccentId, TimelineIconId } from './timeline-accents.js';
 	import type { Snippet } from 'svelte';
 
+	export interface TimelineEventEditPatch {
+		title: string;
+		body: string | null;
+	}
+
 	export interface TimelineEvent {
 		id: string;
 		kind: TimelineEventKind | string;
 		title: string;
 		body?: string;
 		occurredAt: string;
+		editedAt?: string;
+		version?: number;
+		editable?: boolean;
 		actor?: string;
 		accent?: TimelineAccentId | string;
 		icon?: TimelineIconId | string;
@@ -35,6 +43,7 @@
 		class?: string;
 		headerActions?: Snippet;
 		onAdd?: (event: TimelineComposerSubmit) => void;
+		onEdit?: (event: TimelineEvent, patch: TimelineEventEditPatch) => void | Promise<void>;
 	}
 
 	let {
@@ -46,7 +55,8 @@
 		focusEventId = null,
 		class: className,
 		headerActions,
-		onAdd
+		onAdd,
+		onEdit
 	}: TimelineProps = $props();
 
 	const resolvedFocusId = $derived.by(() => {
@@ -109,10 +119,13 @@
 						title={event.title}
 						body={event.body}
 						occurredAt={event.occurredAt}
+						editedAt={event.editedAt}
 						actor={event.actor}
 						accent={event.accent}
 						icon={event.icon}
 						href={event.href}
+						editable={Boolean(event.editable)}
+						onEdit={onEdit ? (patch) => onEdit(event, patch) : undefined}
 						highlighted={resolvedFocusId === event.id}
 						isLast={index === events.length - 1}
 					/>

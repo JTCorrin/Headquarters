@@ -9,7 +9,7 @@
 	import ProfileHeader from './profile-header.svelte';
 	import ProfileTabs from './profile-tabs.svelte';
 	import InfoCard, { type InfoCardField } from './info-card.svelte';
-	import Timeline, { type TimelineEvent } from './timeline.svelte';
+	import Timeline, { type TimelineEvent, type TimelineEventEditPatch } from './timeline.svelte';
 	import type { TimelineComposerSubmit } from './timeline-composer.svelte';
 	import EntityEmailInbox, {
 		type EmailMessage,
@@ -65,6 +65,7 @@
 		onValidSubmit?: () => boolean | void | Promise<boolean | void>;
 		onDelete?: () => void;
 		onTimelineAdd?: (event: TimelineComposerSubmit) => void | Promise<void>;
+		onTimelineEdit?: (event: TimelineEvent, patch: TimelineEventEditPatch) => void | Promise<void>;
 		onAddToTimeline?: (payload: { messageId: string }) => void | Promise<void>;
 		onSendReply?: (payload: { messageId: string; body: string }) => void | Promise<void>;
 		onSendNew?: (payload: { to: string; subject: string; body: string }) => void | Promise<void>;
@@ -119,6 +120,7 @@
 		onValidSubmit,
 		onDelete,
 		onTimelineAdd,
+		onTimelineEdit,
 		onAddToTimeline,
 		onSendReply,
 		onSendNew,
@@ -221,6 +223,7 @@
 								composable
 								{composerActor}
 								onAdd={onTimelineAdd}
+								onEdit={onTimelineEdit}
 							/>
 						</div>
 					{:else if active === 'email'}

@@ -1,9 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database, Json, TimelineEventRow } from '../_shared/database.ts'
-import { ApiError, jsonBody, jsonResponse, parseLimit, parseUuid } from './http.ts'
+import { ApiError, etag, jsonBody, jsonResponse, parseLimit, parseUuid, parseVersion } from './http.ts'
 
 const TIMELINE_SELECT =
-  'id,org_id,entity_type,entity_id,kind,title,body,actor_type,actor_id,source_type,source_id,payload,occurred_at,created_at'
+  'id,org_id,entity_type,entity_id,kind,title,body,actor_type,actor_id,source_type,source_id,payload,occurred_at,created_at,updated_at,updated_by_type,updated_by_id,version'
 
 const ENTITY_TYPES = new Set([
   'contact',
@@ -58,6 +58,13 @@ export type TimelineNoteCreate = {
 }
 
 function databaseError(error: DatabaseError, requestId: string): ApiError {
+  if (error.code === 'P0001' || error.message?.toLowerCase().includes('version conflict')) {
+    return new ApiError(
+      412,
+      'PRECONDITION_FAILED',
+      error.message ?? 'Timeline event version conflict',
+    )
+  }
   if (error.code === '42501') {
     return new ApiError(
       403,
@@ -212,6 +219,112 @@ export function validateTimelineNoteBody(
   }
 
   return { kind, title, body: bodyText, payload }
+}
+
+export type TimelineNotePatch = {
+  kind?: TimelineKind
+  title?: string
+  hasBody: boolean
+  body?: string | null
+  payload?: Json
+}
+
+export function validateTimelineNotePatchBody(
+  body: Record<string, unknown>,
+): TimelineNotePatch {
+  const fields: Record<string, string> = {}
+  const writable = new Set(['kind', 'title', 'body', 'payload'])
+
+  for (const key of Object.keys(body)) {
+    if (!writable.has(key)) fields[key] = 'Field is not writable'
+  }
+
+  let kind: TimelineKind | undefined
+  if ('kind' in body) {
+    const value = body.kind
+    if (typeof value !== 'string' || !USER_KINDS.has(value)) {
+      fields.kind = 'Must be a user-composable timeline kind'
+    } else {
+      kind = value as TimelineKind
+    }
+  }
+
+  let title: string | undefined
+  if ('title' in body) {
+    if (
+      typeof body.title !== 'string' || body.title.trim().length < 1 ||
+      body.title.trim().length > 200
+    ) {
+      fields.title = 'Must be a string between 1 and 200 characters'
+    } else {
+      title = body.title.trim()
+    }
+  }
+
+  const hasBody = 'body' in body
+  let bodyText: string | null | undefined
+  if (hasBody) {
+    const value = body.body
+    if (value !== null && typeof value !== 'string') {
+      fields.body = 'Must be a string or null'
+    } else if (typeof value === 'string' && value.length > 20_000) {
+      fields.body = 'Must not exceed 20000 characters'
+    } else {
+      bodyText = typeof value === 'string' ? value.trim() || null : null
+    }
+  }
+
+  let payload: Json | undefined
+  if ('payload' in body) {
+    if (!isPlainObject(body.payload)) {
+      fields.payload = 'Must be a JSON object'
+    } else {
+      const raw = body.payload
+      if ('mentions' in raw) {
+        const mentions = raw.mentions
+        if (!Array.isArray(mentions)) {
+          fields.payload = 'mentions must be an array'
+        } else if (mentions.length > 20) {
+          fields.payload = 'mentions must not exceed 20 entries'
+        } else {
+          for (const item of mentions) {
+            if (!isPlainObject(item) || typeof item.membership_id !== 'string') {
+              fields.payload = 'each mention requires membership_id'
+              break
+            }
+            try {
+              parseUuid(item.membership_id, 'payload.mentions.membership_id')
+            } catch {
+              fields.payload = 'each mention membership_id must be a UUID'
+              break
+            }
+          }
+        }
+      }
+      if (!fields.payload) {
+        payload = raw as Json
+      }
+    }
+  }
+
+  if (Object.keys(fields).length > 0) {
+    throw new ApiError(
+      422,
+      'VALIDATION_ERROR',
+      'Timeline event validation failed',
+      fields,
+    )
+  }
+
+  if (title === undefined && !hasBody && kind === undefined && payload === undefined) {
+    throw new ApiError(
+      422,
+      'VALIDATION_ERROR',
+      'At least one of title, body, kind, or payload must be provided',
+    )
+  }
+
+  return { kind, title, hasBody, body: bodyText, payload }
 }
 
 export function decodeTimelineCursor(
@@ -394,10 +507,75 @@ async function createTimelineNote(
     )
   }
 
-  return jsonResponse({ data }, 201, requestId, {
-    location: `/api/v1/entities/${entityType}/${entityId}/timeline-events/${
-      (data as TimelineEventRow).id
-    }`,
+  const created = data as TimelineEventRow
+  return jsonResponse({ data: created }, 201, requestId, {
+    etag: etag(created.version ?? 1),
+    location: `/api/v1/entities/${entityType}/${entityId}/timeline-events/${created.id}`,
+  })
+}
+
+async function updateTimelineNote(
+  req: Request,
+  db: DatabaseClient,
+  orgId: string,
+  eventId: string,
+  userId: string | null,
+  requestId: string,
+  actor?: TimelineActorContext,
+): Promise<Response> {
+  const version = parseVersion(req)
+  const patch = validateTimelineNotePatchBody(await jsonBody(req))
+
+  const rpcArgs: {
+    p_org_id: string
+    p_event_id: string
+    p_expected_version: number
+    p_title?: string | null
+    p_body?: string | null
+    p_has_body: boolean
+    p_kind?: string | null
+    p_payload?: Json | null
+    p_actor_type?: string | null
+    p_actor_id?: string | null
+  } = {
+    p_org_id: orgId,
+    p_event_id: eventId,
+    p_expected_version: version,
+    p_title: patch.title ?? null,
+    p_body: patch.hasBody ? (patch.body ?? null) : null,
+    p_has_body: patch.hasBody,
+    p_kind: patch.kind ?? null,
+    p_payload: patch.payload ?? null,
+  }
+
+  if (actor?.actorType === 'api_key') {
+    if (actor.apiKeyId) {
+      rpcArgs.p_actor_type = 'api_key'
+      rpcArgs.p_actor_id = actor.apiKeyId
+    } else if (userId) {
+      // Autonomous runner acting on behalf of an authenticated org member under service_role.
+      rpcArgs.p_actor_type = 'user'
+      rpcArgs.p_actor_id = userId
+    } else {
+      throw new ApiError(403, 'FORBIDDEN', 'Actor identity is required for timeline edits')
+    }
+  } else if (!userId) {
+    throw new ApiError(
+      403,
+      'FORBIDDEN',
+      'This route requires a user-backed actor (JWT or API key)',
+    )
+  }
+
+  const { data, error } = await db.rpc('update_timeline_event', rpcArgs)
+  if (error) throw databaseError(error, requestId)
+  if (!data) {
+    throw new ApiError(500, 'INTERNAL_ERROR', 'Timeline update returned no row')
+  }
+
+  const updated = data as TimelineEventRow
+  return jsonResponse({ data: updated }, 200, requestId, {
+    etag: etag(updated.version ?? 1),
   })
 }
 
@@ -473,6 +651,32 @@ export async function handleTimelineEvents(
   requestId: string,
   actor?: TimelineActorContext,
 ): Promise<Response> {
+  // PATCH /api/v1/timeline-events/:eventId
+  const directMatch = path.match(/^\/api\/v1\/timeline-events\/([0-9a-f-]{36})$/i)
+  if (directMatch) {
+    if (req.method === 'PATCH') {
+      assertCanWriteTimeline(role)
+      const eventId = parseUuid(directMatch[1], 'id')
+      return await updateTimelineNote(req, db, orgId, eventId, userId, requestId, actor)
+    }
+    throw new ApiError(405, 'METHOD_NOT_ALLOWED', 'Method not allowed')
+  }
+
+  // PATCH /api/v1/entities/:type/:id/timeline-events/:eventId
+  const entityItemMatch = path.match(
+    /^\/api\/v1\/entities\/([a-z]+)\/([0-9a-f-]{36})\/timeline-events\/([0-9a-f-]{36})$/i,
+  )
+  if (entityItemMatch) {
+    parseEntityType(entityItemMatch[1])
+    parseUuid(entityItemMatch[2], 'entity_id')
+    if (req.method === 'PATCH') {
+      assertCanWriteTimeline(role)
+      const eventId = parseUuid(entityItemMatch[3], 'id')
+      return await updateTimelineNote(req, db, orgId, eventId, userId, requestId, actor)
+    }
+    throw new ApiError(405, 'METHOD_NOT_ALLOWED', 'Method not allowed')
+  }
+
   const match = path.match(
     /^\/api\/v1\/entities\/([a-z]+)\/([0-9a-f-]{36})\/timeline-events$/i,
   )

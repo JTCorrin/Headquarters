@@ -3,7 +3,8 @@ import type {
 	ApiTimelineEntityType,
 	ApiTimelineEvent,
 	ApiTimelineEventCreateBody,
-	ApiTimelineEventListParams
+	ApiTimelineEventListParams,
+	ApiTimelineEventUpdateBody
 } from '../types.js';
 import type { TimelineEventsEndpoints } from './types.js';
 
@@ -53,6 +54,19 @@ export function createTimelineEventsEndpoints(request: ApiRequestFn): TimelineEv
 				orgScoped: true,
 				signal
 			});
+			return data;
+		},
+		update: async (id, version, body: ApiTimelineEventUpdateBody, signal) => {
+			const { data } = await request<ApiTimelineEvent>(
+				`/api/v1/timeline-events/${encodeURIComponent(id)}`,
+				{
+					method: 'PATCH',
+					body,
+					orgScoped: true,
+					ifMatchVersion: version,
+					signal
+				}
+			);
 			return data;
 		}
 	};

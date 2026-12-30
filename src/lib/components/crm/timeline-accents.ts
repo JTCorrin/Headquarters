@@ -104,7 +104,17 @@ export function renderTimelineMarkdown(source: string): string {
 		if (line.trim() === '') {
 			html.push('<br />');
 		} else {
-			html.push(`<p class="my-0.5">${line}</p>`);
+			const headingMatch = line.match(/^(#{1,3})\s+(.+)$/);
+			if (headingMatch) {
+				const level = headingMatch[1].length;
+				const cls =
+					level === 1
+						? 'mt-2 mb-1 text-sm font-semibold text-foreground'
+						: 'mt-1.5 mb-0.5 text-xs font-semibold text-foreground';
+				html.push(`<p class="${cls}">${headingMatch[2]}</p>`);
+			} else {
+				html.push(`<p class="my-0.5">${line}</p>`);
+			}
 		}
 	}
 	if (inList) html.push('</ul>');
