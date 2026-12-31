@@ -41,6 +41,7 @@ export type McpActorAuth = {
   orgId: string
   actorType: 'user' | 'api_key'
   apiKeyId: string | null
+  allowDelegatedAgentEmail?: boolean
 }
 
 export type McpToolDef = {
@@ -64,6 +65,10 @@ const USER_ONLY_TOOLS = new Set([
   'create_assistant_job',
   'update_assistant_job',
   'delete_assistant_job',
+])
+
+const API_KEY_ONLY_TOOLS = new Set([
+  'ask_ai_assistant',
 ])
 
 const ASSISTANT_JOB_TOOLS = new Set([
@@ -129,6 +134,7 @@ const WRITE_TOOL_PREFIXES = [
   'upload_',
   'finalize_',
   'move_',
+  'ask_',
 ]
 
 export function isWriteMcpTool(name: string): boolean {
@@ -140,8 +146,15 @@ export function filterToolsForAuth<T extends { name: string }>(
   auth: McpActorAuth,
 ): T[] {
   return tools.filter((t) => {
+    if (API_KEY_ONLY_TOOLS.has(t.name)) {
+      if (auth.actorType !== 'api_key' || auth.allowDelegatedAgentEmail) {
+        return false
+      }
+    }
     if (auth.actorType === 'api_key' && USER_ONLY_TOOLS.has(t.name)) {
-      return false
+      if (!(auth.allowDelegatedAgentEmail && t.name === 'send_agent_email')) {
+        return false
+      }
     }
     if (auth.membership.role === 'billing' && !BILLING_ALLOWED_TOOLS.has(t.name)) {
       return false
@@ -1292,6 +1305,43 @@ export const EXTENDED_TOOLS: McpToolDef[] = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'ask_ai_assistant',
+    description:
+      'Ask the Headquarters AI Business Assistant to handle a request using live CRM data — including composing and sending an email from the organisation’s provisioned Agent Email mailbox when asked. Pass your instructions in prompt, optional background details in context, and an optional thread_id from a prior call to continue the same conversation. Exchanges are saved to an Assistant thread in Headquarters and trigger a bell notification when an email is sent. Available to owner, admin, and member API keys.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        prompt: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 8000,
+          description:
+            'What you want the Headquarters AI Assistant to do or answer (e.g. "Email Acme Corp thanking them for today’s call and summarizing the next steps in context").',
+        },
+        context: {
+          type: ['string', 'null'],
+          maxLength: 16000,
+          description:
+            'Optional extra background context, recipient hints, notes, or key points to include.',
+        },
+        thread_id: {
+          type: ['string', 'null'],
+          format: 'uuid',
+          description:
+            'Optional Assistant thread UUID returned by a previous ask_ai_assistant call to continue that conversation.',
+        },
+        title: {
+          type: ['string', 'null'],
+          maxLength: 160,
+          description:
+            'Optional short title for the Headquarters Assistant thread (only used when starting a new thread).',
+        },
+      },
+      required: ['prompt'],
+      additionalProperties: false,
+    },
+  },
 ]
 
 function sanitizeSearchToken(raw: string): string {
@@ -2108,7 +2158,7 @@ export async function callExtendedTool(
     }
 
     case 'send_agent_email': {
-      if (auth.actorType === 'api_key') {
+      if (auth.actorType === 'api_key' && !auth.allowDelegatedAgentEmail) {
         throw new ApiError(403, 'FORBIDDEN', 'Autonomous runs cannot invoke send_agent_email directly')
       }
       const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -2198,12 +2248,28 @@ export async function callExtendedTool(
       }
       const { creds, smtpAuth } = resolved
 
-      const insertRun = async (row: Record<string, unknown>) => {
-        const { error } = await service.from('org_agent_email_runs').insert(row)
-        if (error && 'body_preview' in row) {
+      const validMembershipId =
+        auth.membership.id && auth.membership.id !== '00000000-0000-4000-8000-000000000000'
+          ? auth.membership.id
+          : null
+
+      const insertRun = async (row: Record<string, unknown>): Promise<string | null> => {
+        const { data, error } = await service
+          .from('org_agent_email_runs')
+          .insert(row)
+          .select('id')
+          .maybeSingle()
+        if (!error) return data?.id ?? null
+        if ('body_preview' in row) {
           const { body_preview: _drop, ...fallbackRow } = row
-          await service.from('org_agent_email_runs').insert(fallbackRow)
+          const { data: fallbackData } = await service
+            .from('org_agent_email_runs')
+            .insert(fallbackRow)
+            .select('id')
+            .maybeSingle()
+          return fallbackData?.id ?? null
         }
+        return null
       }
 
       const messageId = generateOutboundMessageId(creds.email_address)
@@ -2229,7 +2295,7 @@ export async function callExtendedTool(
           direction: 'outbound',
           sender_email: creds.email_address,
           recipient_emails: [...to, ...cc],
-          matched_membership_id: auth.membership.id,
+          matched_membership_id: validMembershipId,
           matched_role: role,
           subject,
           body_preview: bodyText.trim().slice(0, 1000) || null,
@@ -2240,14 +2306,14 @@ export async function callExtendedTool(
         throw new ApiError(502, 'UPSTREAM_ERROR', `Failed to send agent email: ${detail}`)
       }
 
-      await insertRun({
+      const emailRunId = await insertRun({
         org_id: orgId,
         account_id: creds.id,
         direction: 'outbound',
         outbound_message_id: messageId,
         sender_email: creds.email_address,
         recipient_emails: [...to, ...cc],
-        matched_membership_id: auth.membership.id,
+        matched_membership_id: validMembershipId,
         matched_role: role,
         subject,
         body_preview: bodyText.trim().slice(0, 1000) || null,
@@ -2258,6 +2324,7 @@ export async function callExtendedTool(
 
       return toolSuccess({
         sent: true,
+        ...(emailRunId ? { email_run_id: emailRunId } : {}),
         from: creds.email_address,
         to,
         ...(cc.length > 0 ? { cc } : {}),

@@ -1614,10 +1614,18 @@ export interface ApiOrganisationOwnershipTransferResult {
 
 /**
  * Personal notifications (bell) — Notif-BE `/api/v1/me/notifications*`.
- * Kinds: `email.received`, `timeline.mention`.
+ * Kinds: `email.received`, `timeline.mention`, `assistant.job_completed`,
+ * `assistant.job_failed`, `assistant.email_sent`.
  */
-export type ApiNotificationKind = 'email.received' | 'timeline.mention' | (string & {});
-export type ApiNotificationSourceType = 'email_message' | 'timeline_event' | (string & {});
+export type ApiNotificationKind =
+	| 'email.received'
+	| 'timeline.mention'
+	| 'assistant.job_completed'
+	| 'assistant.job_failed'
+	| 'assistant.email_sent'
+	| (string & {});
+export type ApiNotificationSourceType =
+	'email_message' | 'timeline_event' | 'assistant_job_run' | 'agent_email_run' | (string & {});
 
 export interface ApiUserNotification {
 	id: string;

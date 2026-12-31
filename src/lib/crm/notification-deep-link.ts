@@ -33,5 +33,13 @@ export function notificationDeepLink(row: ApiUserNotification): string | null {
 		return '/?jobs=1';
 	}
 
+	if (row.source_type === 'agent_email_run' || row.kind === 'assistant.email_sent') {
+		const threadId = payloadString(row.payload, 'thread_id');
+		if (threadId) {
+			return `/?thread=${encodeURIComponent(threadId)}`;
+		}
+		return '/org/integrations';
+	}
+
 	return null;
 }

@@ -4092,6 +4092,17 @@ export type Database = {
         }
         Returns: string
       }
+      create_assistant_email_notification: {
+        Args: {
+          p_org_id: string
+          p_recipient_membership_id: string
+          p_source_id: string
+          p_title: string
+          p_body?: string | null
+          p_payload?: Json
+        }
+        Returns: string
+      }
       verify_assistant_jobs_cron_secret: {
         Args: { p_supplied: string }
         Returns: boolean

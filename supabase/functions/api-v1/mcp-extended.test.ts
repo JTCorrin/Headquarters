@@ -227,3 +227,44 @@ Deno.test('update_timeline_note MCP tool & patch validation enforce permissions 
   assertThrows(() => validateTimelineNotePatchBody({ title: '   ' }))
   assertThrows(() => validateTimelineNotePatchBody({ entity_id: 'nope' }))
 })
+
+Deno.test('ask_ai_assistant MCP tool is scoped to owner/admin/member API keys and hidden from users/readonly/billing/recursive runs', () => {
+  assertEquals(isWriteMcpTool('ask_ai_assistant'), true)
+
+  const ownerKey = new Set(
+    filterToolsForAuth(listMcpTools(), fakeAuth('owner', 'api_key')).map((t) => t.name),
+  )
+  const adminKey = new Set(
+    filterToolsForAuth(listMcpTools(), fakeAuth('admin', 'api_key')).map((t) => t.name),
+  )
+  const memberKey = new Set(
+    filterToolsForAuth(listMcpTools(), fakeAuth('member', 'api_key')).map((t) => t.name),
+  )
+  const readonlyKey = new Set(
+    filterToolsForAuth(listMcpTools(), fakeAuth('readonly', 'api_key')).map((t) => t.name),
+  )
+  const billingKey = new Set(
+    filterToolsForAuth(listMcpTools(), fakeAuth('billing', 'api_key')).map((t) => t.name),
+  )
+  const ownerUser = new Set(
+    filterToolsForAuth(listMcpTools(), fakeAuth('owner', 'user')).map((t) => t.name),
+  )
+  const delegatedInner = new Set(
+    filterToolsForAuth(listMcpTools(), {
+      ...fakeAuth('owner', 'api_key'),
+      allowDelegatedAgentEmail: true,
+    }).map((t) => t.name),
+  )
+
+  assert(ownerKey.has('ask_ai_assistant'))
+  assert(adminKey.has('ask_ai_assistant'))
+  assert(memberKey.has('ask_ai_assistant'))
+  assertEquals(ownerKey.has('send_agent_email'), false)
+
+  assertEquals(readonlyKey.has('ask_ai_assistant'), false)
+  assertEquals(billingKey.has('ask_ai_assistant'), false)
+  assertEquals(ownerUser.has('ask_ai_assistant'), false)
+
+  assertEquals(delegatedInner.has('ask_ai_assistant'), false)
+  assert(delegatedInner.has('send_agent_email'))
+})

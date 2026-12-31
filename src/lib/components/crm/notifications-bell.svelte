@@ -41,6 +41,8 @@
 				return 'Scheduled job';
 			case 'assistant.job_failed':
 				return 'Scheduled job failed';
+			case 'assistant.email_sent':
+				return 'Agent email sent';
 			default:
 				return 'Notification';
 		}

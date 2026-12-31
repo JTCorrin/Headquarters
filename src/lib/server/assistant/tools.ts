@@ -64,9 +64,12 @@ export function sanitizeToolJsonSchema(node: unknown): Record<string, unknown> {
 	return out;
 }
 
+const SELF_RECURSIVE_TOOLS = new Set(['ask_ai_assistant']);
+
 export function sanitizeMcpTools<T extends ToolSet>(tools: T): T {
 	const sanitized: Record<string, ToolSet[string]> = {};
 	for (const [name, toolDef] of Object.entries(tools)) {
+		if (SELF_RECURSIVE_TOOLS.has(name)) continue;
 		const rawSchema =
 			toolDef &&
 			typeof toolDef === 'object' &&

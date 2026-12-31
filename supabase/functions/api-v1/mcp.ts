@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '../_shared/database.ts'
+import { runAskAssistant } from '../_shared/assistant-ask-runner.ts'
 import { handleClients } from './clients.ts'
 import { handleContacts } from './contacts.ts'
 import { handleEmailTemplates } from './email-templates.ts'
@@ -38,6 +39,12 @@ export type McpAuth = {
   orgId: string
   actorType: 'user' | 'api_key'
   apiKeyId: string | null
+  /**
+   * Internal-only flag set exclusively by the delegated `ask_ai_assistant`
+   * runner to permit `send_agent_email` inside its bounded tool loop while
+   * keeping direct API-key calls and recursive `ask_ai_assistant` calls blocked.
+   */
+  allowDelegatedAgentEmail?: boolean
 }
 
 type JsonRpcId = string | number | null
@@ -3368,6 +3375,22 @@ export async function callTool(
         requestId,
       )
       return await toolResultFromHttp(response)
+    }
+    case 'ask_ai_assistant': {
+      const result = await runAskAssistant(auth, args, requestId, {
+        listTools: listMcpTools,
+        executeTool: callTool,
+      })
+      return {
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify(result, null, 2),
+          },
+        ],
+        structuredContent: result,
+        isError: false,
+      }
     }
     default: {
       const extended = await callExtendedTool(auth, name, args, requestId)

@@ -84,4 +84,33 @@ describe('notificationDeepLink', () => {
 			)
 		).toBe('/?jobs=1&job=job-9');
 	});
+
+	it('links assistant.email_sent notifications to the assistant thread (or integrations fallback)', () => {
+		expect(
+			notificationDeepLink(
+				row({
+					kind: 'assistant.email_sent',
+					source_type: 'agent_email_run',
+					source_id: 'email-run-1',
+					payload: {
+						thread_id: 'thread-99',
+						email_run_id: 'email-run-1'
+					}
+				})
+			)
+		).toBe('/?thread=thread-99');
+
+		expect(
+			notificationDeepLink(
+				row({
+					kind: 'assistant.email_sent',
+					source_type: 'agent_email_run',
+					source_id: 'email-run-2',
+					payload: {
+						email_run_id: 'email-run-2'
+					}
+				})
+			)
+		).toBe('/org/integrations');
+	});
 });

@@ -45,6 +45,7 @@ export const AUTONOMOUS_BLOCKED_TOOLS = new Set<string>([
   'create_assistant_job',
   'update_assistant_job',
   'delete_assistant_job',
+  'ask_ai_assistant',
 ])
 
 const MAX_TOOL_RESULT_CHARS = 12_000
@@ -92,9 +93,11 @@ interface LlmTurnResult {
 export function filterAutonomousTools(
   allTools: McpToolDef[],
   auth: McpAuth,
+  options?: { allowExtraTools?: ReadonlySet<string> },
 ): McpToolDef[] {
+  const extra = options?.allowExtraTools
   return filterToolsForAuth(allTools, auth).filter(
-    (tool) => !AUTONOMOUS_BLOCKED_TOOLS.has(tool.name),
+    (tool) => !AUTONOMOUS_BLOCKED_TOOLS.has(tool.name) || Boolean(extra?.has(tool.name)),
   )
 }
 
@@ -503,17 +506,68 @@ async function callGoogleTurn(
   }
 }
 
+export interface PriorConversationMessage {
+  role: 'user' | 'assistant'
+  text: string
+}
+
 export interface RunAutonomousPromptOptions {
   providerConfig: ProviderConfig
   systemPrompt: string
   userPrompt: string
+  priorMessages?: PriorConversationMessage[]
   tools: McpToolDef[]
+  allowExtraTools?: ReadonlySet<string>
   executeTool: (name: string, args: Record<string, unknown>) => Promise<Record<string, unknown>>
   fetchImpl?: typeof fetch
   maxSteps?: number
   stubReplyPrefix?: string
   emptyFallbackText?: string
   blockedToolReason?: string
+}
+
+/**
+ * Builds provider-normalized initial chat history from optional prior thread
+ * turns followed by the new user prompt. Adjacent same-role turns are merged
+ * and leading assistant turns are dropped so Anthropic and Gemini accept the
+ * conversation without role-order errors.
+ */
+export function buildInitialLlmHistory(
+  provider: AiProviderName,
+  priorMessages: PriorConversationMessage[] | undefined,
+  userPrompt: string,
+): unknown[] {
+  const normalized: PriorConversationMessage[] = []
+  for (const msg of priorMessages ?? []) {
+    const text = typeof msg.text === 'string' ? msg.text.trim() : ''
+    if (!text) continue
+    if (normalized.length === 0 && msg.role === 'assistant') continue
+    const prev = normalized[normalized.length - 1]
+    if (prev && prev.role === msg.role) {
+      prev.text = `${prev.text}\n\n${text}`
+    } else {
+      normalized.push({ role: msg.role, text })
+    }
+  }
+
+  const trimmedPrompt = userPrompt.trim()
+  const prev = normalized[normalized.length - 1]
+  if (prev && prev.role === 'user') {
+    prev.text = `${prev.text}\n\n${trimmedPrompt}`
+  } else {
+    normalized.push({ role: 'user', text: trimmedPrompt })
+  }
+
+  if (provider === 'google') {
+    return normalized.map((m) => ({
+      role: m.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: m.text }],
+    }))
+  }
+  return normalized.map((m) => ({
+    role: m.role,
+    content: m.text,
+  }))
 }
 
 export interface RunAutonomousPromptResult {
@@ -545,9 +599,11 @@ export async function runAutonomousPromptLoop(
   }
 
   const allowedToolNames = new Set(tools.map((t) => t.name))
-  const history: unknown[] = providerConfig.provider === 'google'
-    ? [{ role: 'user', parts: [{ text: userPrompt }] }]
-    : [{ role: 'user', content: userPrompt }]
+  const history: unknown[] = buildInitialLlmHistory(
+    providerConfig.provider,
+    options.priorMessages,
+    userPrompt,
+  )
 
   const blockedReason = options.blockedToolReason ??
     'requires interactive user approval inside Headquarters and cannot run autonomously. Tell the user what needs approval and invite them to confirm it in the Headquarters AI Assistant.'
@@ -568,7 +624,9 @@ export async function runAutonomousPromptLoop(
 
     const toolResults: Array<{ id: string; name: string; content: string }> = []
     for (const call of turn.toolCalls) {
-      if (AUTONOMOUS_BLOCKED_TOOLS.has(call.name) || !allowedToolNames.has(call.name)) {
+      const blockedByPolicy =
+        AUTONOMOUS_BLOCKED_TOOLS.has(call.name) && !options.allowExtraTools?.has(call.name)
+      if (blockedByPolicy || !allowedToolNames.has(call.name)) {
         blockedTools.push(call.name)
         toolResults.push({
           id: call.id,

@@ -277,7 +277,8 @@ const TOOL_LABELS: Record<string, string> = {
 	get_assistant_job: 'Get scheduled job',
 	create_assistant_job: 'Schedule assistant job',
 	update_assistant_job: 'Update scheduled job',
-	delete_assistant_job: 'Delete scheduled job'
+	delete_assistant_job: 'Delete scheduled job',
+	ask_ai_assistant: 'Ask AI Assistant'
 };
 
 export function labelForTool(toolName: string): string {
