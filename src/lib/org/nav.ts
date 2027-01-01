@@ -1,3 +1,4 @@
+import { canMutateAgentEmail } from '$lib/schemas/org-agent-email.js';
 import type { AppNavGroup } from '$lib/components/crm/app-nav.svelte';
 import type { MembershipRole } from '$lib/schemas/organisation.js';
 import {
@@ -126,6 +127,9 @@ export function appNavGroups(activeLabel?: string, role: MembershipRole = 'owner
 			label: 'Comms',
 			items: [
 				{ label: 'Email', href: '/email', active: mark('Email') },
+				...(canMutateAgentEmail(role)
+					? [{ label: 'Agent Inbox', href: '/org/agent-inbox', active: mark('Agent Inbox') }]
+					: []),
 				{ label: 'Templates', href: '/email/templates', active: mark('Templates') },
 				{ label: 'Campaigns', href: '/campaigns', active: mark('Campaigns') },
 				{ label: 'Playbooks', href: '/playbooks', active: mark('Playbooks') },

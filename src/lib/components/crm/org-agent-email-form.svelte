@@ -176,6 +176,14 @@
 
 	function runStatusBadge(status: OrgAgentEmailRunResource['status']): string {
 		switch (status) {
+			case 'pending_review':
+				return 'Pending review';
+			case 'denied':
+				return 'Denied';
+			case 'sending':
+				return 'Sending';
+			case 'delivery_unknown':
+				return 'Delivery unconfirmed';
 			case 'sent':
 				return 'Sent';
 			case 'replied':
@@ -503,10 +511,9 @@
 				<span class="space-y-0.5">
 					<span class="block font-semibold">React to incoming emails (IMAP)</span>
 					<span class="block text-xs text-muted-foreground">
-						Only active organisation members matched by their account email can trigger the agent.
-						The agent ignores non-members and automated senders. Members can request one invoice PDF
-						per reply. The copy goes only to the requesting member and leaves the invoice status
-						unchanged. Issuing an invoice to a client requires approval in the app.
+						The agent replies automatically only to active members. A requested invoice PDF goes
+						only to the requesting member and leaves the invoice status unchanged. External messages
+						require review before any reply. Automated senders are ignored.
 					</span>
 				</span>
 			</label>

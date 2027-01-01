@@ -1409,7 +1409,23 @@ export type OrgAgentEmailRunRow = {
   assistant_thread_id: string | null
   subject: string | null
   body_preview: string | null
-  status: 'processing' | 'replied' | 'sent' | 'ignored' | 'failed'
+  review_version: number | null
+  inbox_body: string | null
+  inbox_truncated: boolean
+  reply_text: string | null
+  reviewed_by: string | null
+  reviewer_name: string | null
+  reviewed_at: string | null
+  status:
+    | 'processing'
+    | 'replied'
+    | 'sent'
+    | 'ignored'
+    | 'failed'
+    | 'pending_review'
+    | 'denied'
+    | 'sending'
+    | 'delivery_unknown'
   ignore_reason: string | null
   error_message: string | null
   tool_calls_used: string[]

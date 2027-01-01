@@ -17,6 +17,7 @@ import { handleAiSuggestions } from './ai-suggestions.ts'
 import { composeEntityEmailMessage, handleEmailMessages } from './email-messages.ts'
 import { handleIntegrations } from './integrations.ts'
 import { handleOrgInvoiceEmail } from './org-invoice-email.ts'
+import { handleAgentInbox } from './agent-inbox.ts'
 import { handleOrgAgentEmail } from './org-agent-email.ts'
 import { createInvoiceFromQuoteRoute, handleInvoices } from './invoices.ts'
 import { handleBills } from './bills.ts'
@@ -474,6 +475,13 @@ async function routeOrgScoped(
       membership.role,
       requestId,
     )
+  }
+
+  if (
+    path === '/api/v1/organisation/agent-email/inbox' ||
+    path.startsWith('/api/v1/organisation/agent-email/inbox/')
+  ) {
+    return await handleAgentInbox(req, path, auth, requestId)
   }
 
   if (

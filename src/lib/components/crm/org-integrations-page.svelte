@@ -414,7 +414,11 @@
 						<p class="text-sm text-muted-foreground">
 							Give the Headquarters AI Agent its own email mailbox so users can ask the assistant to
 							email colleagues or themselves, and optionally let verified organisation members email
-							the agent for automated replies.
+							the agent for automated replies. External messages wait for approval in the
+							{#if canEditAgentEmail}<a
+									class="font-medium underline underline-offset-2"
+									href={resolve('/org/agent-inbox')}>Agent Inbox</a
+								>{:else}Agent Inbox{/if}.
 							{#if !canEditAgentEmail}
 								Read-only for your role.
 							{/if}

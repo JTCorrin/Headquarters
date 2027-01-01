@@ -587,7 +587,7 @@
 			}
 			return {
 				ok: true,
-				message: `Checked inbox: ${result.scanned} scanned, ${result.replied} replied, ${result.ignored} ignored.`
+				message: `Checked inbox: ${result.scanned} scanned, ${result.replied} replied, ${result.pending_review ?? 0} pending review, ${result.ignored} ignored.`
 			};
 		} catch (error) {
 			if (isStale(epoch)) return false;

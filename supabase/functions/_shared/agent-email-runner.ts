@@ -3,7 +3,7 @@
  *
  * Security invariants:
  * 1. Only active organisation members (verified via `resolve_org_member_by_email`)
- *    can trigger the agent by email. Non-members, self-emails, auto-responders,
+ *    can trigger the agent by email. External messages wait for human review. Self-emails, auto-responders,
  *    and mailing-list/bulk headers are logged as `ignored` and never replied to.
  * 2. Every tool call runs with the verified member's exact role permissions
  *    (`filterToolsForAuth`), AND all high-impact/financial/external/destructive
@@ -11,7 +11,7 @@
  *    CRM data and perform safe reversible writes (tasks, drafts, timeline notes).
  * 3. Replies are sent solely back to the authenticated sender with
  *    `Auto-Submitted: auto-replied`, `In-Reply-To`, and `References`.
- * 4. Every interaction is recorded in `org_agent_email_runs` and saved as a
+ * 4. Each interaction is recorded in `org_agent_email_runs`. Member replies also have a
  *    private `assistant_threads` conversation owned by the sender so they can
  *    continue or approve sensitive follow-ups inside Headquarters.
  */
@@ -80,7 +80,6 @@ export type InboundSkipReason =
   | 'self_email'
   | 'auto_submitted'
   | 'automated_sender'
-  | 'sender_not_org_member'
   | 'rate_limited'
   | 'ai_not_configured'
 
@@ -88,6 +87,7 @@ export interface AgentEmailSyncCycleResult {
   claimed: boolean
   scanned: number
   replied: number
+  pending_review: number
   ignored: number
   failed: number
   error_code: string | null
@@ -332,15 +332,27 @@ function serviceRoleClient(): DatabaseClient {
   })
 }
 
-async function processSingleInboundMessage(
+export async function processSingleInboundMessage(
   service: DatabaseClient,
   creds: OrgAgentEmailCredentialRow,
   orgInfo: AgentEmailOrgInfo,
   message: InboundImapMessage,
-): Promise<'replied' | 'ignored' | 'failed' | 'duplicate'> {
+): Promise<'replied' | 'pending_review' | 'ignored' | 'failed' | 'duplicate'> {
   const senderEmail = message.from_address.trim().toLowerCase()
   const providerMessageId = message.provider_message_id.trim()
 
+  const suppression = classifyInboundSuppression(message, creds)
+  let sender: MatchedOrgMember | null = null
+  if (!suppression) {
+    const { data, error } = await service.rpc('resolve_org_member_by_email', {
+      p_org_id: creds.org_id,
+      p_email: senderEmail,
+    })
+    if (error) throw new Error('Agent email member lookup failed')
+    if (data && typeof data === 'object') sender = data as unknown as MatchedOrgMember
+  }
+  // Queue external mail in the deduplicating insert, before any AI or SMTP work.
+  const external = !suppression && !sender
   const { data: runRow, error: insertError } = await service
     .from('org_agent_email_runs')
     .insert({
@@ -352,7 +364,17 @@ async function processSingleInboundMessage(
       sender_email: senderEmail || null,
       recipient_emails: [creds.email_address],
       subject: message.subject.slice(0, 300),
-      status: 'processing',
+      status: suppression ? 'ignored' : external ? 'pending_review' : 'processing',
+      ...(suppression
+        ? { ignore_reason: suppression, completed_at: new Date().toISOString() }
+        : {}),
+      ...(external
+        ? {
+          review_version: 1,
+          inbox_body: message.body_text.replaceAll('\0', ''),
+          inbox_truncated: message.body_truncated,
+        }
+        : {}),
     })
     .select('id')
     .single()
@@ -364,6 +386,8 @@ async function processSingleInboundMessage(
     )
   }
 
+  if (suppression) return 'ignored'
+  if (!sender) return 'pending_review'
   const runId = runRow.id
 
   const finishRun = async (
@@ -384,30 +408,6 @@ async function processSingleInboundMessage(
   }
 
   try {
-    const suppression = classifyInboundSuppression(message, creds)
-    if (suppression) {
-      await finishRun({ status: 'ignored', ignore_reason: suppression })
-      return 'ignored'
-    }
-
-    const { data: matchedRaw, error: matchError } = await service.rpc(
-      'resolve_org_member_by_email',
-      { p_org_id: creds.org_id, p_email: senderEmail },
-    )
-    if (matchError) {
-      throw new Error(
-        `Member lookup failed: ${matchError.code ?? matchError.message}`,
-      )
-    }
-    if (!matchedRaw || typeof matchedRaw !== 'object') {
-      await finishRun({
-        status: 'ignored',
-        ignore_reason: 'sender_not_org_member',
-      })
-      return 'ignored'
-    }
-    const sender = matchedRaw as unknown as MatchedOrgMember
-
     const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString()
     const { count: recentCount } = await service
       .from('org_agent_email_runs')
@@ -415,6 +415,7 @@ async function processSingleInboundMessage(
       .eq('org_id', creds.org_id)
       .eq('direction', 'inbound')
       .eq('status', 'replied')
+      .is('review_version', null)
       .gte('created_at', oneHourAgo)
 
     if ((recentCount ?? 0) >= MAX_INBOUND_PER_HOUR_PER_ORG) {
@@ -569,6 +570,7 @@ export async function runAgentEmailSyncCycle(
       claimed: false,
       scanned: 0,
       replied: 0,
+      pending_review: 0,
       ignored: 0,
       failed: 0,
       error_code: 'lease_error',
@@ -581,6 +583,7 @@ export async function runAgentEmailSyncCycle(
       claimed: false,
       scanned: 0,
       replied: 0,
+      pending_review: 0,
       ignored: 0,
       failed: 0,
       error_code: String(claimed.reason ?? 'not_claimed'),
@@ -596,6 +599,7 @@ export async function runAgentEmailSyncCycle(
   let catchupComplete = claimed.sync_catchup_complete === true
   let scanned = 0
   let replied = 0
+  let pendingReview = 0
   let ignored = 0
   let failed = 0
   let errorCode: string | null = null
@@ -625,7 +629,8 @@ export async function runAgentEmailSyncCycle(
         auth: resolvedAuth.imapAuth,
         lookbackDays: 2,
         maxMessages: MAX_INBOUND_PER_CYCLE,
-        maxBodyBytes: 65_536,
+        maxBodyBytes: 524_288,
+        newOnly: true,
         cursor: {
           uidvalidity,
           highUid,
@@ -634,26 +639,18 @@ export async function runAgentEmailSyncCycle(
         },
       })
 
+      for (const msg of syncResult.messages) {
+        scanned++
+        const outcome = await processSingleInboundMessage(service, creds, orgInfo, msg)
+        if (outcome === 'replied') replied++
+        else if (outcome === 'pending_review') pendingReview++
+        else if (outcome === 'ignored') ignored++
+        else if (outcome === 'failed') failed++
+      }
+      // On an insertion failure retry the batch. Already recorded IDs are deduplicated.
       uidvalidity = syncResult.uidvalidity
       highUid = syncResult.cursor.highUid
       catchupComplete = syncResult.cursor.catchupComplete
-
-      const isInitialBaseline = claimed.sync_high_uid == null &&
-        claimed.sync_catchup_complete !== true
-      if (!isInitialBaseline) {
-        for (const msg of syncResult.messages.slice(0, MAX_INBOUND_PER_CYCLE)) {
-          scanned++
-          const outcome = await processSingleInboundMessage(
-            service,
-            creds,
-            orgInfo,
-            msg,
-          )
-          if (outcome === 'replied') replied++
-          else if (outcome === 'ignored') ignored++
-          else if (outcome === 'failed') failed++
-        }
-      }
     }
   } catch (err) {
     if (err instanceof ImapSyncError) {
@@ -679,6 +676,7 @@ export async function runAgentEmailSyncCycle(
     claimed: true,
     scanned,
     replied,
+    pending_review: pendingReview,
     ignored,
     failed,
     error_code: errorCode,

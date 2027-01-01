@@ -6,6 +6,14 @@ function navHrefs(groups: ReturnType<typeof appNavGroups>): string[] {
 }
 
 describe('appNavGroups', () => {
+	it('limits the Agent Inbox to organisation owners and admins', () => {
+		for (const role of ['owner', 'admin', 'member', 'readonly', 'billing'] as const) {
+			expect(navHrefs(appNavGroups('Agent Inbox', role)).includes('/org/agent-inbox')).toBe(
+				role === 'owner' || role === 'admin'
+			);
+		}
+	});
+
 	it('restricts billing (Accountant / Billing) members strictly to financial & assistant routes', () => {
 		const hrefs = navHrefs(appNavGroups('Assistant', 'billing'));
 

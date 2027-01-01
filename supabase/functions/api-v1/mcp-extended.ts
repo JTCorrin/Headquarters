@@ -872,7 +872,17 @@ export const EXTENDED_TOOLS: McpToolDef[] = [
         },
         status: {
           type: 'string',
-          enum: ['sent', 'replied', 'ignored', 'failed', 'processing'],
+          enum: [
+            'sent',
+            'replied',
+            'ignored',
+            'failed',
+            'processing',
+            'pending_review',
+            'denied',
+            'sending',
+            'delivery_unknown',
+          ],
           description: 'Optional status filter.',
         },
         limit: {
@@ -2458,7 +2468,17 @@ export async function callExtendedTool(
           (args.direction === 'inbound' || args.direction === 'outbound')
         ? args.direction
         : null
-      const statuses = ['sent', 'replied', 'ignored', 'failed', 'processing'] as const
+      const statuses = [
+        'sent',
+        'replied',
+        'ignored',
+        'failed',
+        'processing',
+        'pending_review',
+        'denied',
+        'sending',
+        'delivery_unknown',
+      ] as const
       const status = statuses.find((value) => value === args.status)
 
       const baseCols =
