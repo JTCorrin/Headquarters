@@ -214,7 +214,8 @@ Deno.test('extractSentEmailRecord, deriveAskThreadTitle, and buildAskAssistantSy
           from: 'agent@acme.test',
           to: ['alice@client.test'],
           cc: ['bob@acme.test'],
-          subject: 'Proposal attached',
+          subject: 'Invoice attached',
+          attachment: 'invoice-INV-1.pdf',
           message_id: '<abc@acme.test>',
         }),
       },
@@ -225,7 +226,8 @@ Deno.test('extractSentEmailRecord, deriveAskThreadTitle, and buildAskAssistantSy
     from: 'agent@acme.test',
     to: ['alice@client.test'],
     cc: ['bob@acme.test'],
-    subject: 'Proposal attached',
+    subject: 'Invoice attached',
+    attachment: 'invoice-INV-1.pdf',
     message_id: '<abc@acme.test>',
   })
   assertEquals(extractSentEmailRecord({ isError: true, content: [] }), null)
@@ -247,5 +249,6 @@ Deno.test('extractSentEmailRecord, deriveAskThreadTitle, and buildAskAssistantSy
   assertStringIncludes(sys, 'Acme Ltd')
   assertStringIncludes(sys, 'agent@acme.test')
   assertStringIncludes(sys, 'send_agent_email')
+  assertStringIncludes(sys, 'get_invoice_pdf')
   assertStringIncludes(sys, 'Consulting agency.')
 })

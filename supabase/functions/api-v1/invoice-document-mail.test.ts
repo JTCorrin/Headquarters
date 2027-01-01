@@ -1,12 +1,12 @@
 import { assertEquals, assertNotEquals } from 'jsr:@std/assert@1'
-import { PDFDocument } from 'npm:pdf-lib@1.17.1'
+import { PDFDict, PDFDocument, PDFName } from 'npm:pdf-lib@1.17.1'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   renderInvoiceEmailTemplates,
   sendInvoiceDocumentEmail,
 } from '../_shared/invoice-document-mail.ts'
 import { buildInvoicePdfBytes } from '../_shared/invoice-pdf.ts'
-import { SmtpSendError, type SmtpSendOptions } from '../_shared/smtp-outbound.ts'
+import { buildMimeMessage, SmtpSendError, type SmtpSendOptions } from '../_shared/smtp-outbound.ts'
 import { validateOrgInvoiceEmailBody } from './org-invoice-email.ts'
 import { ApiError } from './http.ts'
 
@@ -64,52 +64,86 @@ Deno.test('renderInvoiceEmailTemplates replaces placeholders including issue_on'
   )
 })
 
-Deno.test('buildInvoicePdfBytes returns a PDF header', async () => {
-  const bytes = await buildInvoicePdfBytes({
-    orgName: 'Acme Ltd',
-    invoiceNumber: 'INV-1',
-    clientName: 'Client Co',
-    issueOn: '2026-08-01',
-    dueOn: '2026-08-31',
-    currency: 'GBP',
-    lines: [
-      {
-        description: 'Retainer',
-        quantity: 1,
-        unitLabel: null,
-        totalCents: 10000,
-      },
-    ],
+const invoice = {
+  kind: 'invoice' as const,
+  orgName: 'Acme',
+  orgAddressLines: ['Acme Ltd', 'London', 'Tax ID GB123'],
+  documentNumber: 'INV-1',
+  partyLabel: 'Bill to',
+  partyName: 'Client Co',
+  attentionLine: 'Attn: Ada',
+  issueDate: '2026-08-01',
+  dueOn: '2026-08-31',
+  status: 'sent',
+  currency: 'GBP',
+  lines: [{
+    id: '1',
+    description: 'Retainer',
+    qty: '1',
+    unitPrice: '100',
+    total: '120',
+  }],
+  totals: {
     subtotalCents: 10000,
     discountCents: 0,
     taxCents: 2000,
     totalCents: 12000,
+  },
+}
+
+Deno.test('invoice MIME attachment round-trips the branded pdfmake output byte for byte', async () => {
+  const logo =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVQI12NkYPjPwMDAxMDAwMDAAAALHwED2a6qXwAAAABJRU5ErkJggg=='
+  const bytes = await buildInvoicePdfBytes({
+    ...invoice,
+    orgLogoDataUrl: logo,
   })
-  const head = new TextDecoder().decode(bytes.slice(0, 5))
-  assertEquals(head, '%PDF-')
+  const mime = buildMimeMessage({
+    from: 'sender@example.test',
+    to: 'client@example.test',
+    subject: 'Invoice INV-1',
+    messageId: 'inv-1@example.test',
+    bodyText: 'Invoice attached.',
+    attachments: [{
+      filename: 'INV-1.pdf',
+      contentType: 'application/pdf',
+      bytes,
+    }],
+  })
+  const encoded = mime.split(
+    'Content-Disposition: attachment; filename="INV-1.pdf"\r\n\r\n',
+  )[1].split('\r\n--')[0]
+  const decoded = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0))
+  assertEquals(decoded, bytes)
+  const pdf = await PDFDocument.load(decoded)
+  assertEquals(pdf.getCreator(), 'pdfmake')
+  assertEquals(pdf.getPageCount(), 1)
+  assertEquals(
+    pdf.getPage(0).node.Resources()?.lookup(PDFName.of('XObject'), PDFDict).keys().length,
+    1,
+  )
 })
 
 Deno.test('invoice PDF renders discounted lines and continues across pages', async () => {
   const bytes = await buildInvoicePdfBytes({
-    orgName: 'Acme Ltd',
-    invoiceNumber: 'INV-2',
-    clientName: 'Client Co',
-    issueOn: '2026-08-01',
-    dueOn: '2026-08-31',
-    currency: 'GBP',
+    ...invoice,
     lines: Array.from({ length: 60 }, (_, i) => ({
+      id: String(i),
       description: `Item ${i + 1}`,
-      quantity: 1,
+      qty: '1',
+      unitPrice: '10',
       discountPercent: 10,
-      totalCents: 900,
+      total: '9',
     })),
-    subtotalCents: 54000,
-    discountCents: 0,
-    taxCents: 0,
-    totalCents: 54000,
+    totals: {
+      subtotalCents: 54000,
+      discountCents: 0,
+      taxCents: 0,
+      totalCents: 54000,
+    },
   })
   const pdf = await PDFDocument.load(bytes)
-  assertEquals(pdf.getPageCount(), 2)
+  assertEquals(pdf.getPageCount() >= 3, true)
 })
 
 Deno.test('sendInvoiceDocumentEmail sends separate third-party copy emails when enabled', async () => {

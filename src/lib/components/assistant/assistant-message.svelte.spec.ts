@@ -81,10 +81,10 @@ describe('AssistantMessage', () => {
 
 		await expect.element(page.getByText('receivables snapshot')).toBeVisible();
 		await expect.element(page.getByTestId('assistant-genui-block')).toBeVisible();
-		await expect.element(page.getByText('£2,400')).toBeVisible();
+		await expect.element(page.getByText('£2,400').first()).toBeVisible();
 		await expect.element(page.getByRole('link', { name: 'INV-0042' })).toBeVisible();
 		await expect.element(page.getByText('Acme Studio')).toBeVisible();
-		await expect.element(page.getByText('AR Aging')).toBeVisible();
+		await expect.element(page.getByRole('heading', { name: 'AR Aging' })).toBeVisible();
 	});
 
 	it('renders an inline approval card for gated tool calls and emits approve/deny decisions', async () => {
@@ -125,6 +125,41 @@ describe('AssistantMessage', () => {
 
 		await page.getByTestId('tool-approval-deny').click();
 		expect(onDenyTool).toHaveBeenCalledWith('apr-123');
+	});
+
+	it('identifies an invoice copy and the recipient before agent email approval', async () => {
+		const message: UIMessage = {
+			id: 'msg-invoice-copy',
+			role: 'assistant',
+			parts: [
+				{
+					type: 'dynamic-tool',
+					toolName: 'send_agent_email',
+					toolCallId: 'copy-1',
+					state: 'approval-requested',
+					input: {
+						to: ['accounts@example.test'],
+						subject: 'Requested copy',
+						body_text: 'Invoice attached.',
+						invoice_pdf: {
+							id: '11111111-2222-4333-8444-555555555555',
+							number: 'INV-42',
+							version: 3
+						}
+					},
+					approval: { id: 'approve-copy' }
+				} as unknown as UIMessage['parts'][number]
+			]
+		};
+		render(AssistantMessage, {
+			message,
+			actionHandlers: {},
+			onNavigate: vi.fn(),
+			onApproveTool: vi.fn(),
+			onDenyTool: vi.fn()
+		});
+		await expect.element(page.getByText('Emails a PDF copy of invoice INV-42')).toBeVisible();
+		await expect.element(page.getByText('accounts@example.test')).toBeVisible();
 	});
 
 	it('shows a batch approve/deny bar for multiple gated tools and reads requestReason', async () => {

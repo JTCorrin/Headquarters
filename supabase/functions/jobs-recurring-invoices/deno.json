@@ -1,6 +1,7 @@
 {
   "imports": {
     "@supabase/supabase-js": "npm:@supabase/supabase-js@2.111.0",
+    "pdfmake/interfaces": "npm:@types/pdfmake@0.3.3/interfaces.d.ts",
     "pdf-lib": "npm:pdf-lib@1.17.1"
   }
 }

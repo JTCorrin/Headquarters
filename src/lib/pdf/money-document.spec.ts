@@ -1,7 +1,32 @@
 import { describe, expect, it } from 'vitest';
-import { buildMoneyDocumentDef } from './money-document.js';
+import { buildMoneyDocumentDef, invoiceDocumentLine } from './money-document.js';
 
 describe('buildMoneyDocumentDef', () => {
+	it('keeps the unit price distinct from the tax-inclusive invoice line total', () => {
+		const line = invoiceDocumentLine({
+			id: 'one',
+			description: 'Monthly licence',
+			sku_snapshot: 'LIC-1',
+			quantity: 1,
+			unit_price_cents: 50000,
+			discount_percent: 0,
+			total_cents: 60000
+		});
+		const def = buildMoneyDocumentDef({
+			kind: 'invoice',
+			orgName: 'Example',
+			documentNumber: 'INV-1',
+			status: 'sent',
+			partyLabel: 'Bill to',
+			currency: 'GBP',
+			lines: [line]
+		});
+		const content = JSON.stringify(def.content);
+		expect(content).toContain('SKU LIC-1');
+		expect(content).toContain('£500.00');
+		expect(content).toContain('£600.00');
+	});
+
 	it('uses server-authoritative totals when provided', () => {
 		const def = buildMoneyDocumentDef({
 			kind: 'invoice',

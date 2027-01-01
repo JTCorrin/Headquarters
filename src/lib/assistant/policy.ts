@@ -203,6 +203,7 @@ const TOOL_LABELS: Record<string, string> = {
 	reject_quote: 'Reject quote',
 	list_invoices: 'List invoices',
 	get_invoice: 'Get invoice',
+	get_invoice_pdf: 'Get invoice PDF',
 	create_invoice: 'Create draft invoice',
 	update_invoice: 'Update draft invoice',
 	mark_invoice_sent: 'Mark invoice sent',

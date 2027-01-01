@@ -3,6 +3,7 @@
     "@std/assert": "jsr:@std/assert@1",
     "@supabase/functions-js": "jsr:@supabase/functions-js@^2",
     "@supabase/supabase-js": "npm:@supabase/supabase-js@2.111.0",
+    "pdfmake/interfaces": "npm:@types/pdfmake@0.3.3/interfaces.d.ts",
     "pdf-lib": "npm:pdf-lib@1.17.1"
   },
   "fmt": {

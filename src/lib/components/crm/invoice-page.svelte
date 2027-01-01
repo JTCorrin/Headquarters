@@ -43,6 +43,7 @@
 		type InvoiceFormData
 	} from '$lib/schemas/invoice.js';
 	import { paymentFormSchema, type PaymentListItem } from '$lib/schemas/payment.js';
+	import { invoiceDocumentLine } from '$lib/pdf/money-document.js';
 	import type { LineItemRow } from './line-items-table.svelte';
 	import type { ResourceViewState } from './resource-state-banner.svelte';
 	import type { TimelineComposerSubmit } from './timeline-composer.svelte';
@@ -299,14 +300,8 @@
 
 	function mapLines(document: ApiInvoiceDocument): LineItemRow[] {
 		return document.lines.map((line) => ({
-			id: line.id,
-			productSku: line.sku_snapshot ?? undefined,
+			...invoiceDocumentLine(line),
 			productId: line.product_id,
-			description: line.description,
-			qty: String(line.quantity),
-			unitPrice: centsToAmountString(line.unit_price_cents) || '0',
-			total: centsToAmountString(line.total_cents) || '0',
-			discountPercent: line.discount_percent,
 			taxRatePercent: line.tax_rate_percent
 		}));
 	}

@@ -22,7 +22,16 @@
 	} = $props();
 
 	const title = $derived(labelForTool(toolName));
-	const description = $derived(reason || approvalReasonForTool(toolName));
+	const invoiceNumber = $derived(
+		toolName === 'send_agent_email'
+			? (input as { invoice_pdf?: { number?: string } } | undefined)?.invoice_pdf?.number
+			: undefined
+	);
+	const description = $derived(
+		invoiceNumber
+			? `Emails a PDF copy of invoice ${invoiceNumber} from Agent Email. Its status stays unchanged.`
+			: reason || approvalReasonForTool(toolName)
+	);
 
 	const previewEntries = $derived.by(() => {
 		if (!input || typeof input !== 'object' || Array.isArray(input)) return [];
@@ -32,9 +41,11 @@
 			.map(([key, val]) => ({
 				key: key.replace(/_/g, ' '),
 				value:
-					typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean'
-						? String(val)
-						: JSON.stringify(val)
+					key === 'invoice_pdf' && invoiceNumber
+						? invoiceNumber
+						: typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean'
+							? String(val)
+							: JSON.stringify(val)
 			}));
 	});
 </script>
