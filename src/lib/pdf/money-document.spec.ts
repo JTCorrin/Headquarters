@@ -2,6 +2,38 @@ import { describe, expect, it } from 'vitest';
 import { buildMoneyDocumentDef, invoiceDocumentLine } from './money-document.js';
 
 describe('buildMoneyDocumentDef', () => {
+	it.each(['draft', 'sent', 'partial', 'paid', 'void'])(
+		'omits the internal %s status on invoice PDFs',
+		(status) => {
+			const def = buildMoneyDocumentDef({
+				kind: 'invoice',
+				orgName: 'Example',
+				documentNumber: 'INV-1',
+				status,
+				partyLabel: 'Bill to',
+				currency: 'GBP',
+				lines: []
+			});
+			const content = JSON.stringify(def.content);
+			expect(content).toContain('INV-1');
+			expect(content).not.toContain('"style":"status"');
+			expect(content).not.toContain(status.toUpperCase());
+		}
+	);
+
+	it.each(['quote', 'bill'] as const)('keeps the status on %s PDFs', (kind) => {
+		const def = buildMoneyDocumentDef({
+			kind,
+			orgName: 'Example',
+			documentNumber: 'DOC-1',
+			status: 'draft',
+			partyLabel: 'Bill to',
+			currency: 'GBP',
+			lines: []
+		});
+		expect(JSON.stringify(def.content)).toContain('DRAFT');
+	});
+
 	it('keeps the unit price distinct from the tax-inclusive invoice line total', () => {
 		const line = invoiceDocumentLine({
 			id: 'one',

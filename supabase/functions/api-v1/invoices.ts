@@ -890,7 +890,7 @@ export async function getInvoicePdfCopy(
       orgId,
       invoice,
       invoice.lines,
-      { kind: 'copy', status: invoice.status },
+      'copy',
       () => resolveInvoiceMailServiceClient(db),
     )
     return {
@@ -920,7 +920,7 @@ async function emailInvoiceDocument(
       orgId,
       invoice,
       invoice.lines,
-      { kind: 'delivery' },
+      'delivery',
       getService,
     )
     const sent = await sendInvoiceDocumentEmail({ ...message, service: getService() })

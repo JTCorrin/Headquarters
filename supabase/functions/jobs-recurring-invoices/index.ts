@@ -98,7 +98,7 @@ async function processDeliveryClaim(
       claim.org_id,
       invoice,
       lines ?? [],
-      { kind: "delivery" },
+      "delivery",
     );
     const sent = await sendInvoiceDocumentEmail({ ...message, service });
 

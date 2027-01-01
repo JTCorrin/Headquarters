@@ -801,7 +801,7 @@ export const EXTENDED_TOOLS: McpToolDef[] = [
   {
     name: 'get_invoice_pdf',
     description:
-      'Get a branded invoice PDF in its current status without sending or changing anything. Pass the returned invoice_pdf object unchanged to send_agent_email to attach a copy. For a direct file download only, include_content returns the PDF as an embedded MCP resource.',
+      'Get a branded invoice PDF without a status label, including for drafts. This does not send or change the invoice. The copy can be emailed to the requesting user even if they are not a saved invoice recipient. Pass the returned invoice_pdf object unchanged to send_agent_email to attach a copy. For a direct file download only, include_content returns the PDF as an embedded MCP resource.',
     inputSchema: {
       type: 'object',
       properties: {

@@ -26,9 +26,9 @@ import {
   loadAgentOrgInfo,
   type MatchedOrgMember,
   resolveOrgAiKeyForService,
+  runAutonomousPromptLoop,
   type RunAutonomousPromptOptions,
   type RunAutonomousPromptResult,
-  runAutonomousPromptLoop,
 } from './assistant-runner.ts'
 import {
   type ImapSecurity,
@@ -47,15 +47,22 @@ import {
   generateOutboundMessageId,
   replySubject,
   sendSmtpMail,
+  type SmtpAttachment,
   SmtpSendError,
 } from './smtp-outbound.ts'
+import { parseUuid } from '../api-v1/http.ts'
+import { getInvoicePdfCopy } from '../api-v1/invoices.ts'
 import { callTool, listMcpTools, type McpAuth } from '../api-v1/mcp.ts'
 import type { McpToolDef } from '../api-v1/mcp-extended.ts'
 
 export { AUTONOMOUS_BLOCKED_TOOLS, type MatchedOrgMember }
 export type AgentEmailOrgInfo = AgentOrgInfo
-export type RunAgentEmailPromptOptions = RunAutonomousPromptOptions
-export type RunAgentEmailPromptResult = RunAutonomousPromptResult
+export type RunAgentEmailPromptOptions = RunAutonomousPromptOptions & {
+  loadInvoicePdf: (id: string) => Promise<SmtpAttachment>
+}
+export type RunAgentEmailPromptResult = RunAutonomousPromptResult & {
+  attachments: SmtpAttachment[]
+}
 
 const MAX_INBOUND_PER_CYCLE = 5
 const MAX_INBOUND_PER_HOUR_PER_ORG = 20
@@ -101,7 +108,9 @@ export function classifyInboundSuppression(
   const sender = message.from_address.trim().toLowerCase()
   if (!sender || !sender.includes('@')) return 'automated_sender'
 
-  const selfSet = new Set<string>([agentAddresses.email_address.trim().toLowerCase()])
+  const selfSet = new Set<string>([
+    agentAddresses.email_address.trim().toLowerCase(),
+  ])
   if (agentAddresses.reply_to?.trim()) {
     selfSet.add(agentAddresses.reply_to.trim().toLowerCase())
   }
@@ -111,7 +120,10 @@ export function classifyInboundSuppression(
   if (autoSub && autoSub !== 'no') return 'auto_submitted'
 
   const prec = message.precedence?.trim().toLowerCase() ?? ''
-  if (prec === 'bulk' || prec === 'junk' || prec === 'list' || prec === 'auto_reply') {
+  if (
+    prec === 'bulk' || prec === 'junk' || prec === 'list' ||
+    prec === 'auto_reply'
+  ) {
     return 'auto_submitted'
   }
 
@@ -135,24 +147,68 @@ export function filterAutonomousEmailTools(
   allTools: McpToolDef[],
   auth: McpAuth,
 ): McpToolDef[] {
-  return filterAutonomousTools(allTools, auth)
+  // Only expose the reply attachment when the member has invoice PDF read access.
+  return filterAutonomousTools(allTools, auth).map((tool) => {
+    if (tool.name !== 'get_invoice_pdf') return tool
+    return {
+      name: 'attach_invoice_pdf',
+      description:
+        'Attach one existing invoice PDF to this reply only when the sender asks for a copy. Leaves invoice status unchanged. No other recipients are contacted.',
+      inputSchema: {
+        type: 'object',
+        properties: { id: { type: 'string', format: 'uuid' } },
+        required: ['id'],
+        additionalProperties: false,
+      },
+    }
+  })
 }
 
 /**
  * Runs a bounded multi-step tool-calling loop across any configured AI provider
- * and returns a clean plain-text email reply.
+ * and returns a plain-text reply with an optional server-rendered invoice.
  */
-export function runAgentEmailPromptLoop(
+export async function runAgentEmailPromptLoop(
   options: RunAgentEmailPromptOptions,
 ): Promise<RunAgentEmailPromptResult> {
-  return runAutonomousPromptLoop({
+  const attachments: SmtpAttachment[] = []
+  let attachedId: string | undefined
+  let conflictingIds = false
+  const result = await runAutonomousPromptLoop({
     ...options,
+    executeTool: async (name, args) => {
+      if (name !== 'attach_invoice_pdf') return options.executeTool(name, args)
+      if (Object.keys(args).some((key) => key !== 'id')) {
+        throw new Error(
+          'Only an invoice ID is accepted. Replies go to the sender only.',
+        )
+      }
+      const id = parseUuid(typeof args.id === 'string' ? args.id : null, 'id')
+      if (conflictingIds || (attachedId && attachedId !== id)) {
+        // Do not guess which of two different invoices the sender wanted.
+        conflictingIds = true
+        attachments.length = 0
+        throw new Error('Only one invoice can be attached per reply.')
+      }
+      if (!attachedId) {
+        attachments.push(await options.loadInvoicePdf(id))
+        attachedId = id
+      }
+      // Keep binary data on the SMTP path and out of the model conversation.
+      return { attached: attachments[0].filename }
+    },
     stubReplyPrefix: 'I received your email in stub mode and checked your request',
     blockedToolReason:
       'requires interactive user approval inside Headquarters and cannot run autonomously over email. Tell the user what needs approval and invite them to confirm it in the Headquarters AI Assistant.',
     emptyFallbackText:
       'I reviewed your email and ran the requested lookups, but did not produce a final summary. Please open this thread in the Headquarters AI Assistant to continue.',
   })
+  if (conflictingIds) {
+    result.replyText = 'I can attach one invoice per reply. Which invoice number would you like?'
+  } else if (result.toolCallsUsed.includes('attach_invoice_pdf') && !attachments.length) {
+    result.replyText = 'I could not attach the invoice PDF. Please check the invoice and try again.'
+  }
+  return { ...result, attachments }
 }
 
 export function buildInboundEmailSystemPrompt(ctx: {
@@ -172,8 +228,12 @@ export function buildInboundEmailSystemPrompt(ctx: {
   ) {
     profileLines.push(`Legal name: ${profile.legalName.trim()}.`)
   }
-  if (profile?.websiteUrl?.trim()) profileLines.push(`Website: ${profile.websiteUrl.trim()}.`)
-  if (profile?.phone?.trim()) profileLines.push(`Phone: ${profile.phone.trim()}.`)
+  if (profile?.websiteUrl?.trim()) {
+    profileLines.push(`Website: ${profile.websiteUrl.trim()}.`)
+  }
+  if (profile?.phone?.trim()) {
+    profileLines.push(`Phone: ${profile.phone.trim()}.`)
+  }
   if (profile?.billingEmail?.trim()) {
     profileLines.push(`Billing email: ${profile.billingEmail.trim()}.`)
   }
@@ -196,7 +256,8 @@ export function buildInboundEmailSystemPrompt(ctx: {
     `1. Reply in clean, concise plain text suitable for email (no JSON-render \`\`\`spec blocks or raw markdown tables).`,
     `2. Use your available CRM tools to look up live facts before answering — never guess figures, dates, or names.`,
     `3. You may perform safe reversible actions allowed by your tools (such as creating/updating tasks, timeline notes, or draft records) when clearly requested by the team member.`,
-    `4. High-impact external, financial-final, or destructive actions (sending invoices/quotes/emails, recording/allocating/reversing payments, voiding invoices, deleting records, converting leads, launching campaigns) are disabled over email. If the sender asks for one, prepare any helpful read/draft details and clearly note that they can approve and run the action in their Headquarters AI Assistant thread.`,
+    `4. When the sender explicitly asks for an invoice copy (for example "send me the latest invoice PDF"), identify the exact invoice using CRM tools and call attach_invoice_pdf with its ID. Ask for clarification if ambiguous. This attaches one branded copy to this reply, even for a draft or if the sender is not an invoice recipient. Only confirm attachment after success. Never substitute a link for an attachment.`,
+    `5. Issuing or marking invoices sent, emailing third parties, sending quotes, recording/allocating/reversing payments, voiding invoices, deleting records, converting leads and launching campaigns are disabled over email. If the sender asks for one, prepare any helpful read/draft details and clearly note that they can approve and run the action in their Headquarters AI Assistant thread.`,
     ...(ctx.customInstructions ? ['', `Organisation instructions:`, ctx.customInstructions] : []),
   ]
   return lines.join('\n')
@@ -211,7 +272,10 @@ async function saveInboundAssistantThread(
   replyText: string,
 ): Promise<string | null> {
   try {
-    const title = `Email: ${(inboundSubject || '(no subject)').trim()}`.slice(0, 200)
+    const title = `Email: ${(inboundSubject || '(no subject)').trim()}`.slice(
+      0,
+      200,
+    )
     const { data: thread, error: threadError } = await service
       .from('assistant_threads')
       .insert({
@@ -302,7 +366,9 @@ async function processSingleInboundMessage(
 
   const runId = runRow.id
 
-  const finishRun = async (patch: Database['public']['Tables']['org_agent_email_runs']['Update']) => {
+  const finishRun = async (
+    patch: Database['public']['Tables']['org_agent_email_runs']['Update'],
+  ) => {
     const completedAt = new Date().toISOString()
     const { error } = await service
       .from('org_agent_email_runs')
@@ -329,10 +395,15 @@ async function processSingleInboundMessage(
       { p_org_id: creds.org_id, p_email: senderEmail },
     )
     if (matchError) {
-      throw new Error(`Member lookup failed: ${matchError.code ?? matchError.message}`)
+      throw new Error(
+        `Member lookup failed: ${matchError.code ?? matchError.message}`,
+      )
     }
     if (!matchedRaw || typeof matchedRaw !== 'object') {
-      await finishRun({ status: 'ignored', ignore_reason: 'sender_not_org_member' })
+      await finishRun({
+        status: 'ignored',
+        ignore_reason: 'sender_not_org_member',
+      })
       return 'ignored'
     }
     const sender = matchedRaw as unknown as MatchedOrgMember
@@ -401,16 +472,28 @@ async function processSingleInboundMessage(
       message.body_text.trim().slice(0, 12_000) || '(empty email body)',
     ].join('\n')
 
-    const { replyText, toolCallsUsed, blockedTools } = await runAgentEmailPromptLoop({
+    const requestId = `agent-email-${runId.slice(0, 8)}`
+    const { replyText, toolCallsUsed, blockedTools, attachments } = await runAgentEmailPromptLoop({
       providerConfig: aiConfig,
       systemPrompt,
       userPrompt,
       tools: allowedTools,
-      executeTool: (name, args) =>
-        callTool(mcpAuth, name, args, `agent-email-${runId.slice(0, 8)}`),
+      executeTool: (name, args) => callTool(mcpAuth, name, args, requestId),
+      loadInvoicePdf: (id) =>
+        getInvoicePdfCopy(
+          service,
+          creds.org_id,
+          id,
+          requestId,
+          sender.user_id,
+        ),
     })
 
-    const resolvedAuth = await resolveOrgAgentEmailAuth(service, creds.org_id, creds)
+    const resolvedAuth = await resolveOrgAgentEmailAuth(
+      service,
+      creds.org_id,
+      creds,
+    )
     if (!resolvedAuth) {
       throw new Error('Agent SMTP credentials are not configured')
     }
@@ -427,6 +510,7 @@ async function processSingleInboundMessage(
       autoSubmitted: 'auto-replied',
       subject: replySubject(message.subject),
       bodyText: replyText,
+      attachments,
       messageId: outboundMessageId,
       inReplyTo: providerMessageId,
       references: message.provider_thread_id || providerMessageId,
@@ -472,11 +556,14 @@ export async function runAgentEmailSyncCycle(
   holder: string,
 ): Promise<AgentEmailSyncCycleResult> {
   const service = serviceRoleClient()
-  const { data: claim, error: claimError } = await service.rpc('claim_agent_email_sync_lease', {
-    p_account_id: accountId,
-    p_holder: holder,
-    p_lease_seconds: 120,
-  })
+  const { data: claim, error: claimError } = await service.rpc(
+    'claim_agent_email_sync_lease',
+    {
+      p_account_id: accountId,
+      p_holder: holder,
+      p_lease_seconds: 120,
+    },
+  )
   if (claimError || !claim || typeof claim !== 'object') {
     return {
       claimed: false,
@@ -517,7 +604,9 @@ export async function runAgentEmailSyncCycle(
   try {
     const creds = await readOrgAgentEmailCredentials(service, orgId)
     const resolvedAuth = creds ? await resolveOrgAgentEmailAuth(service, orgId, creds) : null
-    if (!creds || !creds.inbound_enabled || !creds.imap_host || !creds.imap_port) {
+    if (
+      !creds || !creds.inbound_enabled || !creds.imap_host || !creds.imap_port
+    ) {
       errorCode = 'imap_not_configured'
       errorMessage = 'Inbound IMAP settings are incomplete'
     } else if (!resolvedAuth?.imapAuth) {
@@ -549,11 +638,17 @@ export async function runAgentEmailSyncCycle(
       highUid = syncResult.cursor.highUid
       catchupComplete = syncResult.cursor.catchupComplete
 
-      const isInitialBaseline = claimed.sync_high_uid == null && claimed.sync_catchup_complete !== true
+      const isInitialBaseline = claimed.sync_high_uid == null &&
+        claimed.sync_catchup_complete !== true
       if (!isInitialBaseline) {
         for (const msg of syncResult.messages.slice(0, MAX_INBOUND_PER_CYCLE)) {
           scanned++
-          const outcome = await processSingleInboundMessage(service, creds, orgInfo, msg)
+          const outcome = await processSingleInboundMessage(
+            service,
+            creds,
+            orgInfo,
+            msg,
+          )
           if (outcome === 'replied') replied++
           else if (outcome === 'ignored') ignored++
           else if (outcome === 'failed') failed++

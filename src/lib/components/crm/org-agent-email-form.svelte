@@ -504,9 +504,9 @@
 					<span class="block font-semibold">React to incoming emails (IMAP)</span>
 					<span class="block text-xs text-muted-foreground">
 						Only active organisation members matched by their account email can trigger the agent.
-						Non-members and automated senders are ignored. Replies can read CRM data and perform
-						safe reversible actions (tasks, drafts, timeline notes); sensitive financial/destructive
-						actions always stay gated in-app.
+						The agent ignores non-members and automated senders. Members can request one invoice PDF
+						per reply. The copy goes only to the requesting member and leaves the invoice status
+						unchanged. Issuing an invoice to a client requires approval in the app.
 					</span>
 				</span>
 			</label>

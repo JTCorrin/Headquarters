@@ -26,6 +26,7 @@ export type MembershipRole = Database['public']['Tables']['memberships']['Row'][
 
 export const AUTONOMOUS_BLOCKED_TOOLS = new Set<string>([
   'send_invoice',
+  'mark_invoice_sent',
   'void_invoice',
   'delete_invoice_draft',
   'send_quote',

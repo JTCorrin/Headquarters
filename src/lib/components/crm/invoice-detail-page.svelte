@@ -193,7 +193,6 @@
 			attentionLine,
 			documentNumber: formData.current.number?.trim() || title.split('·')[0]?.trim() || 'Invoice',
 			currency: formData.current.currency,
-			status: status || formData.current.status,
 			dueOn: formData.current.dueOn,
 			lines,
 			issueDate: formData.current.issueOn || new Date().toISOString().slice(0, 10),

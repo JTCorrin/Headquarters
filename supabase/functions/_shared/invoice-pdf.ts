@@ -141,7 +141,7 @@ export async function prepareInvoicePdf(
   orgId: string,
   invoice: Invoice,
   lines: Line[],
-  mode: { kind: 'delivery' } | { kind: 'copy'; status: InvoiceRow['status'] },
+  mode: 'delivery' | 'copy',
   getService: () => DatabaseClient = () => db,
 ) {
   const { toAddresses, attentionLine } = await resolveRecipients(
@@ -149,7 +149,7 @@ export async function prepareInvoicePdf(
     orgId,
     invoice.id,
   )
-  if (mode.kind === 'delivery' && !toAddresses.length) {
+  if (mode === 'delivery' && !toAddresses.length) {
     throw new InvoiceDocumentMailError(
       'recipients_missing',
       'Add a recipient with an email address before sending this invoice',
@@ -180,7 +180,6 @@ export async function prepareInvoicePdf(
     orgAddressLines: org ? formatOrgLetterheadLines(org) : [],
     orgLogoDataUrl: org?.logo_path ? await loadLogo(getService(), orgId, org.logo_path) : undefined,
     documentNumber: invoiceNumber,
-    status: mode.kind === 'delivery' ? 'sent' : mode.status,
     partyLabel: 'Bill to',
     partyName: clientName,
     attentionLine,

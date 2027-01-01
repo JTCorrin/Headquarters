@@ -54,7 +54,8 @@ export interface MoneyDocumentInput {
   documentNumber: string
   subtitle?: string
   currency: string
-  status: string
+  /** Workflow status is only printed on quotes and bills. */
+  status?: string
   dueOn?: string
   issueDate?: string
   lines: MoneyDocumentLine[]
@@ -218,11 +219,13 @@ export function buildMoneyDocumentDef(
                 style: 'docNumber',
                 margin: [0, 16, 0, 0] as [number, number, number, number],
               },
-              {
-                text: status.toUpperCase(),
-                style: 'status',
-                margin: [0, 4, 0, 0] as [number, number, number, number],
-              },
+              ...(kind !== 'invoice' && status
+                ? [{
+                  text: status.toUpperCase(),
+                  style: 'status',
+                  margin: [0, 4, 0, 0] as [number, number, number, number],
+                }]
+                : []),
             ],
           },
         ],

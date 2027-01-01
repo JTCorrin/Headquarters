@@ -343,9 +343,9 @@
 				Automatic third-party copy (e.g. Accountant)
 			</h3>
 			<p class="text-xs text-muted-foreground">
-				Automatically send a separate email with the invoice PDF attached whenever an invoice is
-				emailed manually or via recurring auto-send (not on status-only "Mark as sent"). Clients
-				will never see these recipients.
+				Send a separate PDF to these recipients when you use Send or recurring auto-send. Clients
+				cannot see the copy recipients. Downloads, Agent Email copies and Mark as sent do not
+				trigger an automatic copy.
 			</p>
 		</div>
 
