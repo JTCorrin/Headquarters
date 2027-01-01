@@ -677,7 +677,11 @@ export async function sendSmtpMail(
     envelopeRecipients.push(addr)
   }
   if (envelopeRecipients.length === 0) {
-    throw new SmtpSendError('smtp_address_invalid', 'At least one recipient is required', 'envelope')
+    throw new SmtpSendError(
+      'smtp_address_invalid',
+      'At least one recipient is required',
+      'envelope',
+    )
   }
   const mime = buildMimeMessage({
     from: options.from,

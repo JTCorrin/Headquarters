@@ -275,7 +275,9 @@ export function resolveAssistantUpstreamUrl(
   path: string,
   search: string,
 ): { provider: AiProviderName; url: string } | null {
-  const match = path.match(/^\/api\/v1\/assistant\/llm\/(openai|anthropic|google|openrouter)\/(.+)$/)
+  const match = path.match(
+    /^\/api\/v1\/assistant\/llm\/(openai|anthropic|google|openrouter)\/(.+)$/,
+  )
   if (!match) return null
   const provider = match[1] as AiProviderName
   const subpath = match[2]
@@ -522,13 +524,12 @@ export async function handleAssistantThreads(
         ? rec.id.trim().slice(0, 128)
         : `msg-${index}`
       const parts = Array.isArray(rec.parts) ? (rec.parts as Json) : ([] as Json)
-      const position =
-        typeof rec.position === 'number' &&
+      const position = typeof rec.position === 'number' &&
           Number.isInteger(rec.position) &&
           rec.position >= 0 &&
           rec.position < 10_000
-          ? rec.position
-          : index
+        ? rec.position
+        : index
       return {
         org_id: orgId,
         thread_id: threadId,

@@ -38,23 +38,23 @@ export function resolveMicrosoftCalendarOAuthConfig(
 ): MicrosoftCalendarOAuthConfig {
   const clientId = (
     getEnv('MICROSOFT_CALENDAR_CLIENT_ID') ??
-    getEnv('MICROSOFT_MAILBOX_CLIENT_ID') ??
-    ''
+      getEnv('MICROSOFT_MAILBOX_CLIENT_ID') ??
+      ''
   ).trim()
   const clientSecret = (
     getEnv('MICROSOFT_CALENDAR_CLIENT_SECRET') ??
-    getEnv('MICROSOFT_MAILBOX_CLIENT_SECRET') ??
-    ''
+      getEnv('MICROSOFT_MAILBOX_CLIENT_SECRET') ??
+      ''
   ).trim()
   const redirectUri = (
     getEnv('MICROSOFT_CALENDAR_REDIRECT_URI') ??
-    getEnv('MICROSOFT_MAILBOX_REDIRECT_URI') ??
-    ''
+      getEnv('MICROSOFT_MAILBOX_REDIRECT_URI') ??
+      ''
   ).trim()
   const tenantId = (
     getEnv('MICROSOFT_CALENDAR_TENANT_ID') ??
-    getEnv('MICROSOFT_MAILBOX_TENANT_ID') ??
-    'common'
+      getEnv('MICROSOFT_MAILBOX_TENANT_ID') ??
+      'common'
   ).trim() || 'common'
 
   return { clientId, clientSecret, redirectUri, tenantId }
@@ -133,7 +133,9 @@ export async function exchangeMicrosoftCalendarAuthCode(
     throw new Error('Microsoft Calendar OAuth env vars are not configured')
   }
 
-  const tokenUrl = `https://login.microsoftonline.com/${encodeURIComponent(tenantId)}/oauth2/v2.0/token`
+  const tokenUrl = `https://login.microsoftonline.com/${
+    encodeURIComponent(tenantId)
+  }/oauth2/v2.0/token`
   const res = await fetchImpl(tokenUrl, {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
@@ -191,7 +193,9 @@ export async function refreshMicrosoftCalendarAccessToken(
     throw new Error('Microsoft Calendar OAuth env vars are not configured')
   }
 
-  const tokenUrl = `https://login.microsoftonline.com/${encodeURIComponent(tenantId)}/oauth2/v2.0/token`
+  const tokenUrl = `https://login.microsoftonline.com/${
+    encodeURIComponent(tenantId)
+  }/oauth2/v2.0/token`
   const res = await fetchImpl(tokenUrl, {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },

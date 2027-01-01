@@ -24,11 +24,7 @@ import { handleProjects } from './projects.ts'
 import { handleQuotes } from './quotes.ts'
 import { handleTasks } from './tasks.ts'
 import { handleTimelineEvents } from './timeline-events.ts'
-import {
-  callExtendedTool,
-  EXTENDED_TOOLS,
-  filterToolsForAuth,
-} from './mcp-extended.ts'
+import { callExtendedTool, EXTENDED_TOOLS, filterToolsForAuth } from './mcp-extended.ts'
 
 type MembershipRole = Database['public']['Tables']['memberships']['Row']['role']
 
@@ -1687,7 +1683,9 @@ export function listMcpTools(): ToolDef[] {
   return [...TOOLS, ...EXTENDED_TOOLS]
 }
 
-function mcpActorContext(auth: McpAuth): { actorType: 'api_key'; apiKeyId: string } | { actorType: 'user' } {
+function mcpActorContext(
+  auth: McpAuth,
+): { actorType: 'api_key'; apiKeyId: string } | { actorType: 'user' } {
   return auth.actorType === 'api_key' && auth.apiKeyId
     ? { actorType: 'api_key', apiKeyId: auth.apiKeyId }
     : { actorType: 'user' }
@@ -2943,7 +2941,10 @@ export async function callTool(
         'notes',
       ])
       for (const [key, value] of Object.entries(rawBody)) {
-        if (omitWhenBlank.has(key) && (value === null || (typeof value === 'string' && value.trim() === ''))) {
+        if (
+          omitWhenBlank.has(key) &&
+          (value === null || (typeof value === 'string' && value.trim() === ''))
+        ) {
           continue
         }
         if (key === 'allocations' && Array.isArray(value)) {
@@ -3597,8 +3598,7 @@ export async function handleMcp(
   }
 
   const message = parseJsonRpcRequest(parsed)
-  const isUploadToolCall =
-    message.method === 'tools/call' &&
+  const isUploadToolCall = message.method === 'tools/call' &&
     typeof message.params === 'object' &&
     message.params !== null &&
     !Array.isArray(message.params) &&

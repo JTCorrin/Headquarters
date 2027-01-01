@@ -73,9 +73,21 @@ Deno.test('ask_ai_assistant policy blocks recursion and scopes send_agent_email 
 
   const sampleTools: McpToolDef[] = [
     { name: 'search_crm', description: 'Search', inputSchema: { type: 'object', properties: {} } },
-    { name: 'send_agent_email', description: 'Email', inputSchema: { type: 'object', properties: {} } },
-    { name: 'ask_ai_assistant', description: 'Ask', inputSchema: { type: 'object', properties: {} } },
-    { name: 'send_invoice', description: 'Invoice', inputSchema: { type: 'object', properties: {} } },
+    {
+      name: 'send_agent_email',
+      description: 'Email',
+      inputSchema: { type: 'object', properties: {} },
+    },
+    {
+      name: 'ask_ai_assistant',
+      description: 'Ask',
+      inputSchema: { type: 'object', properties: {} },
+    },
+    {
+      name: 'send_invoice',
+      description: 'Invoice',
+      inputSchema: { type: 'object', properties: {} },
+    },
   ]
 
   const standardAutoAuth: McpAuth = {

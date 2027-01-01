@@ -173,9 +173,7 @@ export async function sendInvoiceDocumentEmail(
     failed: [],
   }
 
-  const copyRecipients = creds.copy_enabled
-    ? uniqueRecipientAddresses(creds.copy_recipients)
-    : []
+  const copyRecipients = creds.copy_enabled ? uniqueRecipientAddresses(creds.copy_recipients) : []
 
   if (copyRecipients.length > 0) {
     copyDelivery.attempted = true

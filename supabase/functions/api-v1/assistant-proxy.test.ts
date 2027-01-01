@@ -25,7 +25,8 @@ Deno.test('resolveAssistantUpstreamUrl allows valid provider inference paths', (
     ),
     {
       provider: 'google',
-      url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:streamGenerateContent?alt=sse',
+      url:
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:streamGenerateContent?alt=sse',
     },
   )
 })
@@ -33,6 +34,15 @@ Deno.test('resolveAssistantUpstreamUrl allows valid provider inference paths', (
 Deno.test('resolveAssistantUpstreamUrl rejects unknown providers and traversal attempts', () => {
   assertEquals(resolveAssistantUpstreamUrl('/api/v1/assistant/llm/openrouter/models', ''), null)
   assertEquals(resolveAssistantUpstreamUrl('/api/v1/assistant/llm/openai/../keys', ''), null)
-  assertEquals(resolveAssistantUpstreamUrl('/api/v1/assistant/llm/unknown/chat/completions', ''), null)
-  assertEquals(resolveAssistantUpstreamUrl('/api/v1/assistant/llm/google/models/../../foo:generateContent', ''), null)
+  assertEquals(
+    resolveAssistantUpstreamUrl('/api/v1/assistant/llm/unknown/chat/completions', ''),
+    null,
+  )
+  assertEquals(
+    resolveAssistantUpstreamUrl(
+      '/api/v1/assistant/llm/google/models/../../foo:generateContent',
+      '',
+    ),
+    null,
+  )
 })

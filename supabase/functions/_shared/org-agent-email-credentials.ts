@@ -64,9 +64,7 @@ function asCredentialRow(raw: unknown): OrgAgentEmailCredentialRow | null {
     display_name: typeof row.display_name === 'string' && row.display_name.trim()
       ? row.display_name.trim()
       : null,
-    reply_to: typeof row.reply_to === 'string' && row.reply_to.trim()
-      ? row.reply_to.trim()
-      : null,
+    reply_to: typeof row.reply_to === 'string' && row.reply_to.trim() ? row.reply_to.trim() : null,
     auth_mode: authMode,
     oauth_provider: oauthProvider,
     token_blob: typeof row.token_blob === 'string' ? row.token_blob : null,

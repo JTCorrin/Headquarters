@@ -73,9 +73,21 @@ Deno.test('autonomous tool policy blocks recursive job scheduling while allowing
 
   const sampleTools: McpToolDef[] = [
     { name: 'list_invoices', description: 'List', inputSchema: { type: 'object', properties: {} } },
-    { name: 'upload_document', description: 'Upload', inputSchema: { type: 'object', properties: {} } },
-    { name: 'create_document_folder', description: 'Folder', inputSchema: { type: 'object', properties: {} } },
-    { name: 'create_assistant_job', description: 'Schedule', inputSchema: { type: 'object', properties: {} } },
+    {
+      name: 'upload_document',
+      description: 'Upload',
+      inputSchema: { type: 'object', properties: {} },
+    },
+    {
+      name: 'create_document_folder',
+      description: 'Folder',
+      inputSchema: { type: 'object', properties: {} },
+    },
+    {
+      name: 'create_assistant_job',
+      description: 'Schedule',
+      inputSchema: { type: 'object', properties: {} },
+    },
     { name: 'send_invoice', description: 'Send', inputSchema: { type: 'object', properties: {} } },
   ]
 

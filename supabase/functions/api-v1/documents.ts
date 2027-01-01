@@ -1095,7 +1095,9 @@ export async function readDocumentForMcp(
 
   const linksMap = await loadDocumentLinks(db, orgId, [doc.id])
   const allLinks = linksMap.get(doc.id) ?? []
-  if (role === 'billing' && !allLinks.some((l) => BILLING_DOCUMENT_ENTITY_TYPES.has(l.entity_type))) {
+  if (
+    role === 'billing' && !allLinks.some((l) => BILLING_DOCUMENT_ENTITY_TYPES.has(l.entity_type))
+  ) {
     throw new ApiError(404, 'NOT_FOUND', 'Document not found')
   }
   const visibleLinks = role === 'billing'
@@ -1123,10 +1125,9 @@ export async function readDocumentForMcp(
       document: documentMeta,
       links: visibleLinks,
       extraction_status: 'unsupported_format',
-      warning:
-        `Document is ${(doc.size_bytes / (1024 * 1024)).toFixed(1)} MB, which exceeds the ${
-          MAX_DOCUMENT_EXTRACT_BYTES / (1024 * 1024)
-        } MB limit for in-assistant text extraction.`,
+      warning: `Document is ${(doc.size_bytes / (1024 * 1024)).toFixed(1)} MB, which exceeds the ${
+        MAX_DOCUMENT_EXTRACT_BYTES / (1024 * 1024)
+      } MB limit for in-assistant text extraction.`,
       total_chars: 0,
       offset: 0,
       returned_chars: 0,
@@ -1223,7 +1224,9 @@ export function decodeBase64Bytes(raw: string, maxBytes: number): Uint8Array {
     throw new ApiError(
       413,
       'PAYLOAD_TOO_LARGE',
-      `Inline upload exceeds the ${Math.round(maxBytes / (1024 * 1024))} MiB limit. Use create_document_upload_url for files up to 50 MiB.`,
+      `Inline upload exceeds the ${
+        Math.round(maxBytes / (1024 * 1024))
+      } MiB limit. Use create_document_upload_url for files up to 50 MiB.`,
       { content_base64: `Maximum inline upload size is ${maxBytes} bytes` },
     )
   }
@@ -1244,7 +1247,9 @@ export function decodeBase64Bytes(raw: string, maxBytes: number): Uint8Array {
     throw new ApiError(
       413,
       'PAYLOAD_TOO_LARGE',
-      `Inline upload exceeds the ${Math.round(maxBytes / (1024 * 1024))} MiB limit. Use create_document_upload_url for files up to 50 MiB.`,
+      `Inline upload exceeds the ${
+        Math.round(maxBytes / (1024 * 1024))
+      } MiB limit. Use create_document_upload_url for files up to 50 MiB.`,
     )
   }
   return bytes
@@ -1473,7 +1478,9 @@ export async function uploadDocumentForMcp(
       throw new ApiError(
         413,
         'PAYLOAD_TOO_LARGE',
-        `Inline upload exceeds the ${MAX_MCP_INLINE_UPLOAD_BYTES / (1024 * 1024)} MiB limit. Use create_document_upload_url for files up to 50 MiB.`,
+        `Inline upload exceeds the ${
+          MAX_MCP_INLINE_UPLOAD_BYTES / (1024 * 1024)
+        } MiB limit. Use create_document_upload_url for files up to 50 MiB.`,
       )
     }
   } else {
@@ -1536,7 +1543,11 @@ export async function uploadDocumentForMcp(
       .update({ status: 'failed' })
       .eq('id', intentPayload.document.id)
       .eq('org_id', orgId)
-    throw new ApiError(500, 'INTERNAL_ERROR', `Could not upload file to storage: ${uploadError.message}`)
+    throw new ApiError(
+      500,
+      'INTERNAL_ERROR',
+      `Could not upload file to storage: ${uploadError.message}`,
+    )
   }
 
   const { data: finalData, error: finalError } = await db.rpc('finalize_document_upload', {
@@ -1553,7 +1564,9 @@ export async function uploadDocumentForMcp(
     throw new ApiError(
       500,
       'INTERNAL_ERROR',
-      `Document upload did not finalize cleanly (status: ${String(finalized.document?.status ?? 'unknown')})`,
+      `Document upload did not finalize cleanly (status: ${
+        String(finalized.document?.status ?? 'unknown')
+      })`,
     )
   }
 
@@ -1621,9 +1634,14 @@ export async function createDocumentUploadUrlForMcp(
   }
   const sha256 = options.sha256.trim().toLowerCase()
   if (!isSha256(sha256)) {
-    throw new ApiError(422, 'VALIDATION_ERROR', 'sha256 must be a 64-character lowercase hex digest', {
-      sha256: 'Must be a 64-character hex digest',
-    })
+    throw new ApiError(
+      422,
+      'VALIDATION_ERROR',
+      'sha256 must be a 64-character lowercase hex digest',
+      {
+        sha256: 'Must be a 64-character hex digest',
+      },
+    )
   }
   const notes = typeof options.notes === 'string' && options.notes.trim()
     ? options.notes.trim()
@@ -1719,9 +1737,14 @@ export async function finalizeDocumentUploadForMcp(
   if (typeof options.expectedSha256 === 'string' && options.expectedSha256.trim()) {
     const cleaned = options.expectedSha256.trim().toLowerCase()
     if (!isSha256(cleaned)) {
-      throw new ApiError(422, 'VALIDATION_ERROR', 'expected_sha256 must be a 64-character hex digest', {
-        expected_sha256: 'Must be a 64-character hex digest',
-      })
+      throw new ApiError(
+        422,
+        'VALIDATION_ERROR',
+        'expected_sha256 must be a 64-character hex digest',
+        {
+          expected_sha256: 'Must be a 64-character hex digest',
+        },
+      )
     }
     expectedSha = cleaned
   }

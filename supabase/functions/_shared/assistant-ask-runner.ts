@@ -194,7 +194,11 @@ export function buildAskAssistantSystemPrompt(ctx: {
   }
 
   const actorSummary = ctx.creatorName || ctx.creatorEmail
-    ? `API key creator: ${ctx.creatorName ?? 'Team member'}${ctx.creatorEmail ? ` (${ctx.creatorEmail})` : ''}, role: ${ctx.role}${ctx.creatorMembershipId ? `, membership_id: ${ctx.creatorMembershipId}` : ''}.`
+    ? `API key creator: ${ctx.creatorName ?? 'Team member'}${
+      ctx.creatorEmail ? ` (${ctx.creatorEmail})` : ''
+    }, role: ${ctx.role}${
+      ctx.creatorMembershipId ? `, membership_id: ${ctx.creatorMembershipId}` : ''
+    }.`
     : `API key role: ${ctx.role}.`
 
   const agentEmailLine = ctx.agentEmailAddress
@@ -413,13 +417,14 @@ export async function runAskAssistant(
   const [orgInfo, resolvedEmailAuth, creatorInfo] = await Promise.all([
     loadAgentOrgInfo(service, orgId),
     resolveOrgAgentEmailAuth(service, orgId).catch(() => null),
-    ownerUserId ? resolveCreatorInfo(service, ownerUserId) : Promise.resolve({ displayName: null, email: null }),
+    ownerUserId
+      ? resolveCreatorInfo(service, ownerUserId)
+      : Promise.resolve({ displayName: null, email: null }),
   ])
 
-  const agentEmailAddress =
-    resolvedEmailAuth && resolvedEmailAuth.creds.status === 'active'
-      ? resolvedEmailAuth.creds.email_address
-      : null
+  const agentEmailAddress = resolvedEmailAuth && resolvedEmailAuth.creds.status === 'active'
+    ? resolvedEmailAuth.creds.email_address
+    : null
 
   const innerAuth: McpAuth = {
     db: service,

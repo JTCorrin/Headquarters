@@ -7,10 +7,10 @@ import {
   probeImap,
 } from '../_shared/imap-inbound.ts'
 import {
-  type SmtpProbeOptions,
-  probeSmtp,
-  SmtpSendError,
   isSyntheticSmtpHost,
+  probeSmtp,
+  type SmtpProbeOptions,
+  SmtpSendError,
 } from '../_shared/smtp-outbound.ts'
 import {
   buildMailboxAuthUrl,
@@ -85,11 +85,15 @@ function databaseError(error: { code?: string; message?: string }, requestId: st
   if (error.code === '42501' || message.includes('forbidden')) {
     return new ApiError(403, 'FORBIDDEN', 'Agent email operation is forbidden')
   }
-  if (error.code === 'P0002' || message.includes('not configured') || message.includes('not found')) {
+  if (
+    error.code === 'P0002' || message.includes('not configured') || message.includes('not found')
+  ) {
     return new ApiError(
       404,
       'NOT_FOUND',
-      message.includes('oauth state') ? 'OAuth session not found — try connecting again.' : 'Agent email is not configured',
+      message.includes('oauth state')
+        ? 'OAuth session not found — try connecting again.'
+        : 'Agent email is not configured',
     )
   }
   if (error.code === 'P0001' || message.includes('expired')) {
@@ -595,7 +599,11 @@ export async function handleOrgAgentEmail(
 
   if (path === '/api/v1/organisation/agent-email/oauth/start') {
     if (req.method !== 'GET' && req.method !== 'POST') {
-      throw new ApiError(405, 'METHOD_NOT_ALLOWED', 'Method not allowed for agent email OAuth start')
+      throw new ApiError(
+        405,
+        'METHOD_NOT_ALLOWED',
+        'Method not allowed for agent email OAuth start',
+      )
     }
     assertCanManageAgentEmail(role)
     return await oauthStart(db, orgId, requestId, req)
@@ -603,7 +611,11 @@ export async function handleOrgAgentEmail(
 
   if (path === '/api/v1/organisation/agent-email/oauth/callback') {
     if (req.method !== 'POST') {
-      throw new ApiError(405, 'METHOD_NOT_ALLOWED', 'Method not allowed for agent email OAuth callback')
+      throw new ApiError(
+        405,
+        'METHOD_NOT_ALLOWED',
+        'Method not allowed for agent email OAuth callback',
+      )
     }
     assertCanManageAgentEmail(role)
     return await oauthCallback(req, db, orgId, requestId)
@@ -618,7 +630,11 @@ export async function handleOrgAgentEmail(
     const service = serviceRoleClient()
     const resolved = await resolveOrgAgentEmailAuth(service, orgId)
     if (!resolved) {
-      throw new ApiError(404, 'NOT_FOUND', 'Agent email is not configured or credentials are missing')
+      throw new ApiError(
+        404,
+        'NOT_FOUND',
+        'Agent email is not configured or credentials are missing',
+      )
     }
     const { creds, smtpAuth, imapAuth } = resolved
 
