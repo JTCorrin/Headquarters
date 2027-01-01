@@ -73,9 +73,21 @@ Deno.test('ask_ai_assistant policy blocks recursion and scopes send_agent_email 
 
   const sampleTools: McpToolDef[] = [
     { name: 'search_crm', description: 'Search', inputSchema: { type: 'object', properties: {} } },
-    { name: 'send_agent_email', description: 'Email', inputSchema: { type: 'object', properties: {} } },
-    { name: 'ask_ai_assistant', description: 'Ask', inputSchema: { type: 'object', properties: {} } },
-    { name: 'send_invoice', description: 'Invoice', inputSchema: { type: 'object', properties: {} } },
+    {
+      name: 'send_agent_email',
+      description: 'Email',
+      inputSchema: { type: 'object', properties: {} },
+    },
+    {
+      name: 'ask_ai_assistant',
+      description: 'Ask',
+      inputSchema: { type: 'object', properties: {} },
+    },
+    {
+      name: 'send_invoice',
+      description: 'Invoice',
+      inputSchema: { type: 'object', properties: {} },
+    },
   ]
 
   const standardAutoAuth: McpAuth = {
@@ -214,7 +226,8 @@ Deno.test('extractSentEmailRecord, deriveAskThreadTitle, and buildAskAssistantSy
           from: 'agent@acme.test',
           to: ['alice@client.test'],
           cc: ['bob@acme.test'],
-          subject: 'Proposal attached',
+          subject: 'Invoice attached',
+          attachment: 'invoice-INV-1.pdf',
           message_id: '<abc@acme.test>',
         }),
       },
@@ -225,7 +238,8 @@ Deno.test('extractSentEmailRecord, deriveAskThreadTitle, and buildAskAssistantSy
     from: 'agent@acme.test',
     to: ['alice@client.test'],
     cc: ['bob@acme.test'],
-    subject: 'Proposal attached',
+    subject: 'Invoice attached',
+    attachment: 'invoice-INV-1.pdf',
     message_id: '<abc@acme.test>',
   })
   assertEquals(extractSentEmailRecord({ isError: true, content: [] }), null)
@@ -247,5 +261,6 @@ Deno.test('extractSentEmailRecord, deriveAskThreadTitle, and buildAskAssistantSy
   assertStringIncludes(sys, 'Acme Ltd')
   assertStringIncludes(sys, 'agent@acme.test')
   assertStringIncludes(sys, 'send_agent_email')
+  assertStringIncludes(sys, 'get_invoice_pdf')
   assertStringIncludes(sys, 'Consulting agency.')
 })

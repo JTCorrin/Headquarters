@@ -52,6 +52,7 @@ export interface DelegatedSentEmail {
   cc: string[]
   subject: string
   message_id: string | null
+  attachment?: string
 }
 
 export interface AskAssistantResult {
@@ -193,7 +194,11 @@ export function buildAskAssistantSystemPrompt(ctx: {
   }
 
   const actorSummary = ctx.creatorName || ctx.creatorEmail
-    ? `API key creator: ${ctx.creatorName ?? 'Team member'}${ctx.creatorEmail ? ` (${ctx.creatorEmail})` : ''}, role: ${ctx.role}${ctx.creatorMembershipId ? `, membership_id: ${ctx.creatorMembershipId}` : ''}.`
+    ? `API key creator: ${ctx.creatorName ?? 'Team member'}${
+      ctx.creatorEmail ? ` (${ctx.creatorEmail})` : ''
+    }, role: ${ctx.role}${
+      ctx.creatorMembershipId ? `, membership_id: ${ctx.creatorMembershipId}` : ''
+    }.`
     : `API key role: ${ctx.role}.`
 
   const agentEmailLine = ctx.agentEmailAddress
@@ -213,9 +218,10 @@ export function buildAskAssistantSystemPrompt(ctx: {
     'Delegated assistant operating rules:',
     '1. Use your CRM tools (`search_crm`, `list_contacts`, `list_clients`, `list_org_members`, `list_documents`, etc.) to verify live facts, names, balances, and email addresses before acting or replying — never guess or fabricate details.',
     '2. When asked to send an email, resolve the exact recipient email address(es) from the provided context or CRM records (never invent an email address), compose a clear, well-structured, professional email incorporating the requested context, and send it using `send_agent_email`.',
+    'For an explicitly requested invoice PDF copy, call get_invoice_pdf without include_content, then pass the returned invoice_pdf to send_agent_email with only the requested addresses. For "email me the PDF", use the API key creator email if known, even if they are not a saved invoice recipient. Check the returned attachment filename. This leaves invoice status unchanged. Stop on failure and never substitute a text-only email.',
     '3. If a recipient email address cannot be resolved unambiguously from the context or CRM, or if Agent Email is not configured, do NOT guess — clearly explain what is missing so the caller can provide it.',
     '4. You may perform safe reversible CRM actions allowed by your tools (such as creating tasks, adding/updating timeline notes, creating draft records, or organizing/uploading documents) when requested.',
-    '5. High-impact financial-final, destructive, personal-mailbox, or scheduling actions (sending invoices/quotes, recording/allocating/reversing payments, voiding invoices, deleting records, converting leads, launching campaigns, using personal mailboxes) remain disabled here. If requested, explain that they require interactive approval in Headquarters.',
+    '5. High-impact financial-final, destructive, personal-mailbox, or scheduling actions (issuing invoices/quotes, recording/allocating/reversing payments, voiding invoices, deleting records, converting leads, launching campaigns, using personal mailboxes) remain disabled here. If requested, explain that they require interactive approval in Headquarters.',
     '6. Return a clear, concise plain-text summary of what you found or did — including exact recipients and subject for any email sent (avoid raw ```spec JSON blocks).',
   ].join('\n')
 }
@@ -250,6 +256,7 @@ export function extractSentEmailRecord(
       to,
       cc,
       subject,
+      ...(typeof parsed.attachment === 'string' ? { attachment: parsed.attachment } : {}),
       message_id: typeof parsed.message_id === 'string' ? parsed.message_id : null,
     }
   } catch {
@@ -410,13 +417,14 @@ export async function runAskAssistant(
   const [orgInfo, resolvedEmailAuth, creatorInfo] = await Promise.all([
     loadAgentOrgInfo(service, orgId),
     resolveOrgAgentEmailAuth(service, orgId).catch(() => null),
-    ownerUserId ? resolveCreatorInfo(service, ownerUserId) : Promise.resolve({ displayName: null, email: null }),
+    ownerUserId
+      ? resolveCreatorInfo(service, ownerUserId)
+      : Promise.resolve({ displayName: null, email: null }),
   ])
 
-  const agentEmailAddress =
-    resolvedEmailAuth && resolvedEmailAuth.creds.status === 'active'
-      ? resolvedEmailAuth.creds.email_address
-      : null
+  const agentEmailAddress = resolvedEmailAuth && resolvedEmailAuth.creds.status === 'active'
+    ? resolvedEmailAuth.creds.email_address
+    : null
 
   const innerAuth: McpAuth = {
     db: service,

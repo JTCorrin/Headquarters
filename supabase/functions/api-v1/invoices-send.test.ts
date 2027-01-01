@@ -2,6 +2,8 @@ import { assertEquals, assertRejects, assertThrows } from 'jsr:@std/assert@1'
 import { ApiError } from './http.ts'
 import { handleInvoices } from './invoices.ts'
 import { callTool } from './mcp.ts'
+import { callExtendedTool } from './mcp-extended.ts'
+import { type OpenSmtpFn, setOpenSmtpConnectionForTests } from '../_shared/smtp-outbound.ts'
 
 const ORG_ID = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
 const INVOICE_ID = '33333333-3333-4444-8555-666666666666'
@@ -56,6 +58,8 @@ function invoiceDoc(overrides: Row = {}) {
         id: '66666666-6666-4777-8888-999999999999',
         description: 'Retainer',
         quantity: 1,
+        unit_price_cents: 10000,
+        sku_snapshot: 'RET-1',
         discount_percent: 0,
         total_cents: 10000,
         position: 0,
@@ -296,4 +300,161 @@ Deno.test('unknown invoice action path 404s', () => {
     ApiError,
   )
   assertEquals(err.status, 404)
+})
+
+Deno.test('get_invoice_pdf returns a copy without saved email addresses or a status change', async () => {
+  const { db, rpcCalls } = makeDb({ document: invoiceDoc({ status: 'paid', version: 5 }) })
+  const auth = {
+    db,
+    orgId: ORG_ID,
+    userId: crypto.randomUUID(),
+    membership: { id: crypto.randomUUID(), role: 'member' as const },
+    actorType: 'user' as const,
+    apiKeyId: null,
+  }
+  const result = await callTool(
+    auth,
+    'get_invoice_pdf',
+    { id: INVOICE_ID, include_content: true },
+    'req',
+  )
+  const ref = { id: INVOICE_ID, version: 5, number: 'INV-1' }
+  const metadata = result.structuredContent as Record<string, unknown>
+  assertEquals(metadata.status, 'paid')
+  assertEquals(metadata.filename, 'invoice-INV-1.pdf')
+  assertEquals(metadata.invoice_pdf, ref)
+  const [, { resource }] = result.content as Array<{ resource: { mimeType: string; blob: string } }>
+  assertEquals(resource.mimeType, 'application/pdf')
+  assertEquals(atob(resource.blob).slice(0, 5), '%PDF-')
+  assertEquals(atob(resource.blob).length, metadata.size_bytes)
+
+  const email = { to: ['team@example.test'], subject: 'Copy', body_text: 'Attached' }
+  for (const bad of [{ ...ref, version: 4 }, { ...ref, number: 'INV-2' }]) {
+    const error = await assertRejects(
+      () => callTool(auth, 'send_agent_email', { ...email, invoice_pdf: bad }, 'req'),
+      ApiError,
+    )
+    assertEquals(error.status, 412)
+  }
+  await assertRejects(
+    () =>
+      callTool(
+        auth,
+        'send_agent_email',
+        { ...email, invoice_pdf: 'https://example.test/a.pdf' },
+        'req',
+      ),
+    ApiError,
+  )
+  assertEquals(rpcCalls.map((call) => call.name), Array(3).fill('get_invoice_document'))
+  assertEquals(rpcCalls[0].args.p_org_id, ORG_ID)
+  assertEquals(rpcCalls[0].args.p_invoice_id, INVOICE_ID)
+})
+
+Deno.test('get_invoice_pdf requires a user-backed API key and defaults to a compact reference', async () => {
+  const { db, rpcCalls } = makeDb({})
+  const auth = {
+    db,
+    orgId: ORG_ID,
+    userId: crypto.randomUUID(),
+    membership: { id: crypto.randomUUID(), role: 'owner' as const },
+    actorType: 'api_key' as const,
+    apiKeyId: crypto.randomUUID(),
+  }
+  const args = { id: INVOICE_ID }
+  await assertRejects(
+    () => callTool({ ...auth, userId: null }, 'get_invoice_pdf', args, 'req'),
+    ApiError,
+  )
+  const result = await callTool(auth, 'get_invoice_pdf', args, 'req')
+  assertEquals((result.content as unknown[]).length, 1)
+  assertEquals((result.structuredContent as Record<string, unknown>).status, 'draft')
+  assertEquals(rpcCalls.length, 1)
+  assertEquals(rpcCalls[0].args.p_actor_id, auth.userId)
+})
+
+Deno.test('Agent Email attaches the selected invoice copy only to the requested recipients', async () => {
+  const { db, rpcCalls } = makeDb({
+    document: invoiceDoc({ status: 'sent', version: 3 }),
+    recipients: [{ contact_id: CONTACT_ID, is_billing: true }],
+    contacts: [{ id: CONTACT_ID, display_name: 'Billing', primary_email: 'billing@client.test' }],
+  })
+  const auth = {
+    db,
+    orgId: ORG_ID,
+    userId: crypto.randomUUID(),
+    membership: { id: crypto.randomUUID(), role: 'member' as const },
+    actorType: 'user' as const,
+    apiKeyId: null,
+  }
+  const get = await callTool(auth, 'get_invoice_pdf', { id: INVOICE_ID }, 'req')
+  const { invoice_pdf } = get.structuredContent as Record<string, unknown>
+  const args = {
+    invoice_pdf,
+    to: ['other@client.test'],
+    cc: ['me@org.test'],
+    subject: 'Copy',
+    body_text: 'Attached.',
+  }
+  const mailService = {
+    rpc(name: string) {
+      assertEquals(name, 'read_org_agent_email_credentials')
+      return Promise.resolve({
+        data: {
+          id: crypto.randomUUID(),
+          org_id: ORG_ID,
+          status: 'active',
+          email_address: 'agent@org.test',
+          smtp_password: 'test',
+          smtp_host: 'smtp.mail.test',
+          smtp_port: 465,
+          smtp_security: 'tls',
+        },
+        error: null,
+      })
+    },
+    from(table: string) {
+      assertEquals(table, 'org_agent_email_runs')
+      return {
+        insert(row: Row) {
+          assertEquals(row.status, 'sent')
+          return new QueryStub({ data: { id: crypto.randomUUID() }, error: null })
+        },
+      }
+    },
+  } as unknown as typeof db
+  const recipients: string[] = []
+  const messages: string[] = []
+  setOpenSmtpConnectionForTests(() =>
+    Promise.resolve({
+      writeLine: (line: string) => {
+        if (line.startsWith('RCPT TO:')) recipients.push(line)
+        return Promise.resolve()
+      },
+      writeRaw: (message: string) => {
+        messages.push(message)
+        return Promise.resolve()
+      },
+      expect: () => Promise.resolve(''),
+      readReply: () => Promise.resolve({ code: 221, text: '' }),
+      close: () => {},
+    } as unknown as Awaited<ReturnType<OpenSmtpFn>>)
+  )
+  try {
+    const result = await callExtendedTool(auth, 'send_agent_email', args, 'req', () => mailService)
+    const receipt = result?.structuredContent as Row
+    assertEquals(receipt.attachment, 'invoice-INV-1.pdf')
+    assertEquals(receipt.invoice_status, 'sent')
+    assertEquals(receipt.from, 'agent@org.test')
+    assertEquals(receipt.sent, true)
+  } finally {
+    setOpenSmtpConnectionForTests(null)
+  }
+  assertEquals(recipients, ['RCPT TO:<other@client.test>', 'RCPT TO:<me@org.test>'])
+  assertEquals(messages.length, 1)
+  const encoded =
+    messages[0].split('Content-Disposition: attachment; filename="invoice-INV-1.pdf"\r\n\r\n')[1]
+      .split('\r\n--')[0]
+  assertEquals(atob(encoded).slice(0, 5), '%PDF-')
+  assertEquals(rpcCalls.map((call) => call.name), ['get_invoice_document', 'get_invoice_document'])
 })

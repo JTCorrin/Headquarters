@@ -152,7 +152,7 @@ curl -fsS -X POST https://api.example.com/functions/v1/mailbox-sync \
 Sign up, create your organisation, and configure optional integrations directly in the UI:
 
 - **AI Assistant provider** — **Organisation → Integrations → AI** (Owner only). You can also set fallback `ASSISTANT_AI_PROVIDER` / `ASSISTANT_AI_API_KEY` / `ASSISTANT_AI_MODEL` env vars on the App service for single-tenant installs.
-- **Agent Email** — **Organisation → Integrations → Agent Email** (Owner / Admin) to give the assistant an SMTP/IMAP inbox.
+- **Agent Email** — **Organisation → Integrations → Agent Email** (Owner / Admin) to give the assistant an SMTP/IMAP inbox. Ask “Email me a PDF copy of invoice INV-123” in chat or by email. Inbound email replies can attach one invoice and go only to the requesting organisation member. Copies and downloads omit the status label and leave the invoice status unchanged. Use **Send** on a draft to email its saved recipients and mark it sent.
 - **Invoice / Quote Email & Accountant Copies** — **Organisation → Integrations → Email** (Owner only) for transactional SMTP and automatic separate invoice copies to your accountant.
 - **Personal Mail & Calendar** — **My settings → Mail / Calendar** (optional OAuth vars in [`.env.example`](.env.example)).
 

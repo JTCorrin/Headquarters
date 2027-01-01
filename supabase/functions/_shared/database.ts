@@ -1323,7 +1323,7 @@ export type CalendarConnectionRow = {
   deleted_at: string | null
   version: number
   membership_id: string
-  provider: 'google' | 'caldav'
+  provider: 'google' | 'microsoft' | 'caldav'
   external_account_id: string | null
   calendar_id: string
   account_email: string | null

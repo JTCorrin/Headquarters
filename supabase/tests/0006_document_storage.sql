@@ -113,7 +113,7 @@ select ok(
 select ok(
   has_function_privilege(
     'authenticated',
-    'public.create_document_folder(uuid, text, uuid, text, uuid)',
+    'public.create_document_folder(uuid, text, uuid, text, uuid, uuid)',
     'execute'
   ),
   'authenticated users can execute create_document_folder'
@@ -122,7 +122,7 @@ select ok(
 select ok(
   has_function_privilege(
     'authenticated',
-    'public.create_document_upload_intent(uuid, text, uuid, uuid, text, text, text, bigint, text)',
+    'public.create_document_upload_intent(uuid, text, uuid, uuid, text, text, text, bigint, text, text, uuid)',
     'execute'
   ),
   'authenticated users can execute create_document_upload_intent'
@@ -140,7 +140,7 @@ select ok(
 select ok(
   has_function_privilege(
     'authenticated',
-    'public.finalize_document_upload(uuid, uuid, bigint, text)',
+    'public.finalize_document_upload(uuid, uuid, bigint, text, uuid)',
     'execute'
   ),
   'authenticated users can execute finalize_document_upload'
@@ -149,7 +149,7 @@ select ok(
 select ok(
   not has_function_privilege(
     'anon',
-    'public.create_document_folder(uuid, text, uuid, text, uuid)',
+    'public.create_document_folder(uuid, text, uuid, text, uuid, uuid)',
     'execute'
   ),
   'anonymous users cannot execute create_document_folder'

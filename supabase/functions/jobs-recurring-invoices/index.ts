@@ -9,7 +9,7 @@ import {
   InvoiceDocumentMailError,
   sendInvoiceDocumentEmail,
 } from "../_shared/invoice-document-mail.ts";
-import { buildInvoicePdfBytes } from "../_shared/invoice-pdf.ts";
+import { prepareInvoicePdf } from "../_shared/invoice-pdf.ts";
 
 type ServiceClient = SupabaseClient<Database>;
 
@@ -33,16 +33,6 @@ type DeliveryResult = {
   copy_failed?: Array<{ recipient: string; code: string; message: string }>;
 };
 
-function formatMoney(cents: number, currency: string): string {
-  const amount = cents / 100;
-  try {
-    return new Intl.NumberFormat("en-GB", { style: "currency", currency })
-      .format(amount);
-  } catch {
-    return `${currency} ${amount.toFixed(2)}`;
-  }
-}
-
 function parseClaims(raw: Json | null): DeliveryClaim[] {
   if (!Array.isArray(raw)) return [];
   const claims: DeliveryClaim[] = [];
@@ -64,16 +54,6 @@ function parseClaims(raw: Json | null): DeliveryClaim[] {
     });
   }
   return claims;
-}
-
-function clientNameFromSnapshot(snapshot: Json | null): string | null {
-  if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) {
-    return null;
-  }
-  const client = (snapshot as Record<string, unknown>).client;
-  if (!client || typeof client !== "object" || Array.isArray(client)) return null;
-  const name = (client as Record<string, unknown>).name;
-  return typeof name === "string" && name.trim().length > 0 ? name.trim() : null;
 }
 
 async function processDeliveryClaim(
@@ -105,7 +85,7 @@ async function processDeliveryClaim(
     const { data: lines, error: linesError } = await service
       .from("invoice_lines")
       .select(
-        "description, quantity, discount_percent, total_cents, position",
+        "id, description, sku_snapshot, quantity, unit_price_cents, discount_percent, total_cents, position",
       )
       .eq("invoice_id", claim.invoice_id)
       .eq("org_id", claim.org_id)
@@ -113,95 +93,14 @@ async function processDeliveryClaim(
       .order("id");
     if (linesError) throw linesError;
 
-    const { data: recipientRows, error: recipientsError } = await service
-      .from("invoice_recipients")
-      .select("contact_id, position")
-      .eq("invoice_id", claim.invoice_id)
-      .eq("org_id", claim.org_id)
-      .order("position");
-    if (recipientsError) throw recipientsError;
-
-    const contactIds = (recipientRows ?? [])
-      .map((row) => row.contact_id)
-      .filter((id): id is string => typeof id === "string");
-
-    const toAddresses: string[] = [];
-    if (contactIds.length > 0) {
-      const { data: contacts, error: contactsError } = await service
-        .from("contacts")
-        .select("id, primary_email")
-        .eq("org_id", claim.org_id)
-        .in("id", contactIds)
-        .is("deleted_at", null);
-      if (contactsError) throw contactsError;
-      const emailById = new Map<string, string>();
-      for (const contact of contacts ?? []) {
-        const email = contact.primary_email?.trim();
-        if (email) emailById.set(contact.id, email);
-      }
-      for (const id of contactIds) {
-        const email = emailById.get(id);
-        if (email) toAddresses.push(email);
-      }
-    }
-
-    const { data: org, error: orgError } = await service
-      .from("organisations")
-      .select("name, legal_name")
-      .eq("id", claim.org_id)
-      .maybeSingle();
-    if (orgError) throw orgError;
-
-    const { data: client, error: clientError } = await service
-      .from("clients")
-      .select("name")
-      .eq("id", invoice.client_id)
-      .eq("org_id", claim.org_id)
-      .is("deleted_at", null)
-      .maybeSingle();
-    if (clientError) throw clientError;
-
-    const clientName = client?.name?.trim() ||
-      clientNameFromSnapshot(invoice.party_snapshot) ||
-      "Client";
-    const orgName = org?.legal_name?.trim() || org?.name?.trim() || "Organisation";
-    const invoiceNumber = invoice.number?.trim() || claim.invoice_id.slice(0, 8);
-    const pdfFilename =
-      `invoice-${invoiceNumber.replace(/[^a-zA-Z0-9._-]+/g, "-")}.pdf`;
-
-    const pdfBytes = await buildInvoicePdfBytes({
-      orgName,
-      invoiceNumber,
-      clientName,
-      issueOn: invoice.issue_on,
-      dueOn: invoice.due_on,
-      currency: invoice.currency,
-      lines: (lines ?? []).map((line) => ({
-        description: line.description,
-        quantity: line.quantity,
-        unitLabel: null,
-        discountPercent: line.discount_percent,
-        totalCents: line.total_cents,
-      })),
-      subtotalCents: invoice.subtotal_cents,
-      discountCents: invoice.discount_cents,
-      taxCents: invoice.tax_cents,
-      totalCents: invoice.total_cents,
-    });
-
-    const sent = await sendInvoiceDocumentEmail({
+    const message = await prepareInvoicePdf(
       service,
-      orgId: claim.org_id,
-      toAddresses,
-      invoiceNumber,
-      clientName,
-      totalLabel: formatMoney(invoice.total_cents, invoice.currency),
-      issueOn: invoice.issue_on,
-      dueOn: invoice.due_on,
-      orgName,
-      pdfBytes,
-      pdfFilename,
-    });
+      claim.org_id,
+      invoice,
+      lines ?? [],
+      "delivery",
+    );
+    const sent = await sendInvoiceDocumentEmail({ ...message, service });
 
     if (sent.copy_delivery.attempted) {
       try {

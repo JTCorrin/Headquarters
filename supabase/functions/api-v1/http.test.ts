@@ -2779,6 +2779,7 @@ Deno.test('MCP tools/list advertises the complete tool catalog', () => {
     'get_dashboard_summary',
     'get_email_template',
     'get_invoice',
+    'get_invoice_pdf',
     'get_lead',
     'get_meeting',
     'get_note',

@@ -283,6 +283,16 @@ export function buildMimeMessage(options: {
 
 type SmtpConn = Deno.TcpConn | Deno.TlsConn
 
+// TCP and TLS writes can accept only part of the buffer, especially for PDF attachments.
+export async function writeSmtpBytes(conn: Pick<SmtpConn, 'write'>, bytes: Uint8Array) {
+  let offset = 0
+  while (offset < bytes.length) {
+    const written = await conn.write(bytes.subarray(offset))
+    if (written <= 0) throw new SmtpSendError('smtp_send_failed', 'SMTP write stalled', 'send')
+    offset += written
+  }
+}
+
 class SmtpSession {
   private buffer = new Uint8Array(0)
   private readonly decoder = new TextDecoder()
@@ -367,7 +377,7 @@ class SmtpSession {
   async writeLine(line: string): Promise<void> {
     const payload = this.encoder.encode(`${line}\r\n`)
     await withImapTimeout(
-      this.conn.write(payload),
+      writeSmtpBytes(this.conn, payload),
       this.commandTimeoutMs,
       'SMTP write',
     )
@@ -378,7 +388,7 @@ class SmtpSession {
     const stuffed = data.replace(/^\./gm, '..')
     const payload = this.encoder.encode(stuffed)
     await withImapTimeout(
-      this.conn.write(payload),
+      writeSmtpBytes(this.conn, payload),
       this.commandTimeoutMs,
       'SMTP DATA write',
     )
@@ -667,7 +677,11 @@ export async function sendSmtpMail(
     envelopeRecipients.push(addr)
   }
   if (envelopeRecipients.length === 0) {
-    throw new SmtpSendError('smtp_address_invalid', 'At least one recipient is required', 'envelope')
+    throw new SmtpSendError(
+      'smtp_address_invalid',
+      'At least one recipient is required',
+      'envelope',
+    )
   }
   const mime = buildMimeMessage({
     from: options.from,

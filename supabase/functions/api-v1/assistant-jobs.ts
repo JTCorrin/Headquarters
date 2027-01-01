@@ -167,7 +167,8 @@ function validateCreateJobBody(body: Record<string, unknown>): {
   let runAt: string | null = null
   if (body.run_at !== undefined && body.run_at !== null && body.run_at !== '') {
     if (typeof body.run_at !== 'string' || !isStrictIsoTimestamp(body.run_at.trim())) {
-      fields.run_at = 'Must be an ISO-8601 timestamp with timezone offset (e.g. 2026-12-31T09:00:00Z)'
+      fields.run_at =
+        'Must be an ISO-8601 timestamp with timezone offset (e.g. 2026-12-31T09:00:00Z)'
     } else {
       runAt = body.run_at.trim()
     }
@@ -245,7 +246,9 @@ function validateCreateJobBody(body: Record<string, unknown>): {
   }
 
   let localRunTime = '09:00:00'
-  if (body.local_run_time !== undefined && body.local_run_time !== null && body.local_run_time !== '') {
+  if (
+    body.local_run_time !== undefined && body.local_run_time !== null && body.local_run_time !== ''
+  ) {
     const normalized = typeof body.local_run_time === 'string'
       ? normalizeLocalTime(body.local_run_time)
       : null
@@ -297,7 +300,10 @@ function validateCreateJobBody(body: Record<string, unknown>): {
   }
 
   let deliveryChannel = 'auto'
-  if (body.delivery_channel !== undefined && body.delivery_channel !== null && body.delivery_channel !== '') {
+  if (
+    body.delivery_channel !== undefined && body.delivery_channel !== null &&
+    body.delivery_channel !== ''
+  ) {
     const raw = typeof body.delivery_channel === 'string' ? body.delivery_channel.trim() : ''
     if (!VALID_DELIVERY_CHANNELS.has(raw)) {
       fields.delivery_channel = 'Must be auto, in_app, email, or both'

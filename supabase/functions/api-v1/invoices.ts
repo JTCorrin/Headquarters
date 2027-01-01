@@ -1,11 +1,11 @@
-import type { SupabaseClient } from '@supabase/supabase-js'
+import { PostgrestError, type SupabaseClient } from '@supabase/supabase-js'
 import type { Database, InvoiceLineRow, InvoiceRow, Json } from '../_shared/database.ts'
 import {
   type InvoiceCopyDeliverySummary,
   InvoiceDocumentMailError,
   sendInvoiceDocumentEmail,
 } from '../_shared/invoice-document-mail.ts'
-import { buildInvoicePdfBytes } from '../_shared/invoice-pdf.ts'
+import { prepareInvoicePdf } from '../_shared/invoice-pdf.ts'
 import { dispatchPlaybookTriggersSafe } from '../_shared/playbook-dispatch.ts'
 import { serviceRoleDb } from './api-keys.ts'
 import {
@@ -803,23 +803,6 @@ function invoiceEnvelopeResponse(
   )
 }
 
-function formatInvoiceMoney(cents: number, currency: string): string {
-  const amount = cents / 100
-  try {
-    return new Intl.NumberFormat('en-GB', { style: 'currency', currency }).format(amount)
-  } catch {
-    return `${currency} ${amount.toFixed(2)}`
-  }
-}
-
-function clientNameFromPartySnapshot(snapshot: Json | null): string | null {
-  if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return null
-  const client = (snapshot as Record<string, unknown>).client
-  if (!client || typeof client !== 'object' || Array.isArray(client)) return null
-  const name = (client as Record<string, unknown>).name
-  return typeof name === 'string' && name.trim().length > 0 ? name.trim() : null
-}
-
 function invoiceMailApiError(error: InvoiceDocumentMailError): ApiError {
   if (
     error.code === 'credentials_missing' ||
@@ -829,47 +812,6 @@ function invoiceMailApiError(error: InvoiceDocumentMailError): ApiError {
     return new ApiError(422, 'VALIDATION_ERROR', error.message)
   }
   return new ApiError(502, 'UPSTREAM_ERROR', error.message)
-}
-
-async function resolveInvoiceRecipientEmails(
-  db: DatabaseClient,
-  orgId: string,
-  invoiceId: string,
-  requestId: string,
-): Promise<string[]> {
-  const { data: recipientRows, error: recipientsError } = await db
-    .from('invoice_recipients')
-    .select('contact_id, position')
-    .eq('invoice_id', invoiceId)
-    .eq('org_id', orgId)
-    .order('position')
-  if (recipientsError) throw databaseError(recipientsError, requestId)
-
-  const contactIds = (recipientRows ?? [])
-    .map((row) => row.contact_id)
-    .filter((id): id is string => typeof id === 'string')
-  if (contactIds.length < 1) return []
-
-  const { data: contacts, error: contactsError } = await db
-    .from('contacts')
-    .select('id, primary_email')
-    .eq('org_id', orgId)
-    .in('id', contactIds)
-    .is('deleted_at', null)
-  if (contactsError) throw databaseError(contactsError, requestId)
-
-  const emailById = new Map<string, string>()
-  for (const contact of contacts ?? []) {
-    const email = contact.primary_email?.trim()
-    if (email) emailById.set(contact.id, email)
-  }
-
-  const toAddresses: string[] = []
-  for (const id of contactIds) {
-    const email = emailById.get(id)
-    if (email) toAddresses.push(email)
-  }
-  return toAddresses
 }
 
 async function recordCopyEmailAuditSafe(
@@ -925,82 +867,72 @@ function resolveInvoiceMailServiceClient(fallbackDb: DatabaseClient): DatabaseCl
   return fallbackDb
 }
 
+// A copy never calls the invoice lifecycle RPC or uses the saved addresses for delivery.
+export async function getInvoicePdfCopy(
+  db: DatabaseClient,
+  orgId: string,
+  id: string,
+  requestId: string,
+  actorUserId: string | null,
+  expected?: { version: number; number: string },
+) {
+  const invoice = await findInvoiceDocument(db, orgId, id, requestId, actorUserId)
+  if (expected && (expected.version !== invoice.version || expected.number !== invoice.number)) {
+    throw new ApiError(
+      412,
+      'PRECONDITION_FAILED',
+      'Invoice changed. Fetch the PDF again before emailing it.',
+    )
+  }
+  try {
+    const { pdfBytes, pdfFilename } = await prepareInvoicePdf(
+      db,
+      orgId,
+      invoice,
+      invoice.lines,
+      'copy',
+      () => resolveInvoiceMailServiceClient(db),
+    )
+    return {
+      invoice_pdf: { id: invoice.id, number: invoice.number, version: invoice.version },
+      status: invoice.status,
+      filename: pdfFilename,
+      contentType: 'application/pdf',
+      bytes: pdfBytes,
+    }
+  } catch (error) {
+    if (error instanceof PostgrestError) throw databaseError(error, requestId)
+    throw error
+  }
+}
+
 async function emailInvoiceDocument(
   db: DatabaseClient,
   orgId: string,
   invoice: InvoiceDocument,
   requestId: string,
 ): Promise<void> {
-  const toAddresses = await resolveInvoiceRecipientEmails(db, orgId, invoice.id, requestId)
-  if (toAddresses.length < 1) {
-    throw new ApiError(
-      422,
-      'VALIDATION_ERROR',
-      'Add a recipient with an email address before sending this invoice',
-    )
-  }
-
-  const { data: org, error: orgError } = await db
-    .from('organisations')
-    .select('name, legal_name')
-    .eq('id', orgId)
-    .maybeSingle()
-  if (orgError) throw databaseError(orgError, requestId)
-
-  const { data: client, error: clientError } = await db
-    .from('clients')
-    .select('name')
-    .eq('id', invoice.client_id)
-    .eq('org_id', orgId)
-    .is('deleted_at', null)
-    .maybeSingle()
-  if (clientError) throw databaseError(clientError, requestId)
-
-  const clientName = client?.name?.trim() ||
-    clientNameFromPartySnapshot(invoice.party_snapshot) ||
-    'Client'
-  const orgName = org?.legal_name?.trim() || org?.name?.trim() || 'Organisation'
-  const invoiceNumber = invoice.number?.trim() || invoice.id.slice(0, 8)
-  const pdfFilename = `invoice-${invoiceNumber.replace(/[^a-zA-Z0-9._-]+/g, '-')}.pdf`
-
-  const pdfBytes = await buildInvoicePdfBytes({
-    orgName,
-    invoiceNumber,
-    clientName,
-    issueOn: invoice.issue_on,
-    dueOn: invoice.due_on,
-    currency: invoice.currency,
-    lines: invoice.lines.map((line) => ({
-      description: line.description,
-      quantity: line.quantity,
-      unitLabel: null,
-      discountPercent: line.discount_percent,
-      totalCents: line.total_cents,
-    })),
-    subtotalCents: invoice.subtotal_cents,
-    discountCents: invoice.discount_cents,
-    taxCents: invoice.tax_cents,
-    totalCents: invoice.total_cents,
-  })
-
-  const mailService = resolveInvoiceMailServiceClient(db)
-
   try {
-    const sent = await sendInvoiceDocumentEmail({
-      service: mailService,
+    let service: DatabaseClient | undefined
+    const getService = () => service ??= resolveInvoiceMailServiceClient(db)
+    const message = await prepareInvoicePdf(
+      db,
       orgId,
-      toAddresses,
-      invoiceNumber,
-      clientName,
-      totalLabel: formatInvoiceMoney(invoice.total_cents, invoice.currency),
-      issueOn: invoice.issue_on,
-      dueOn: invoice.due_on,
-      orgName,
-      pdfBytes,
-      pdfFilename,
-    })
-    await recordCopyEmailAuditSafe(mailService, orgId, invoice.id, sent.copy_delivery, requestId)
+      invoice,
+      invoice.lines,
+      'delivery',
+      getService,
+    )
+    const sent = await sendInvoiceDocumentEmail({ ...message, service: getService() })
+    await recordCopyEmailAuditSafe(
+      getService(),
+      orgId,
+      invoice.id,
+      sent.copy_delivery,
+      requestId,
+    )
   } catch (error) {
+    if (error instanceof PostgrestError) throw databaseError(error, requestId)
     if (error instanceof InvoiceDocumentMailError) throw invoiceMailApiError(error)
     throw error
   }

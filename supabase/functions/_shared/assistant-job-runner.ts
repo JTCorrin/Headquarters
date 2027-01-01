@@ -24,10 +24,7 @@ import {
   resolveOrgAiKeyForService,
   runAutonomousPromptLoop,
 } from './assistant-runner.ts'
-import {
-  formatAgentFromHeader,
-  resolveOrgAgentEmailAuth,
-} from './org-agent-email-credentials.ts'
+import { formatAgentFromHeader, resolveOrgAgentEmailAuth } from './org-agent-email-credentials.ts'
 import { generateOutboundMessageId, sendSmtpMail, SmtpSendError } from './smtp-outbound.ts'
 import { callTool, listMcpTools, type McpAuth } from '../api-v1/mcp.ts'
 
@@ -184,7 +181,9 @@ export function formatScheduledJobEmailBody(params: {
     '',
     '---',
     `Scheduled AI Assistant job: ${params.jobName} (${params.orgName})`,
-    ...(params.threadUrl ? [`Continue this conversation in Headquarters: ${params.threadUrl}`] : []),
+    ...(params.threadUrl
+      ? [`Continue this conversation in Headquarters: ${params.threadUrl}`]
+      : []),
   ]
   return lines.join('\n')
 }

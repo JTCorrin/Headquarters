@@ -649,7 +649,11 @@ async function oauthCallback(
         request_id: requestId,
         message: err instanceof Error ? err.message : 'unknown',
       })
-      throw new ApiError(502, 'INTERNAL_ERROR', 'Microsoft 365 Calendar OAuth token exchange failed')
+      throw new ApiError(
+        502,
+        'INTERNAL_ERROR',
+        'Microsoft 365 Calendar OAuth token exchange failed',
+      )
     }
   } else {
     try {

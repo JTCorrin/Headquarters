@@ -102,7 +102,7 @@ Deno.test('extractDocumentText extracts plain text and CSV', async () => {
 
 Deno.test('extractRtfText strips destinations and decodes escapes', () => {
   const rtf =
-    '{\\rtf1\\ansi{\\fonttbl\\f0 Arial;}{\\*\\generator test;}Fee: \\\'a3500\\par Notice: 30 days\\tab net}'
+    "{\\rtf1\\ansi{\\fonttbl\\f0 Arial;}{\\*\\generator test;}Fee: \\'a3500\\par Notice: 30 days\\tab net}"
   const text = extractRtfText(rtf)
   assertEquals(text, 'Fee: £500\nNotice: 30 days\tnet')
 })
@@ -129,10 +129,8 @@ Deno.test('extractDocumentText extracts DOCX paragraphs and tables', async () =>
 Deno.test('extractDocumentText extracts XLSX sheets and shared strings', async () => {
   const xlsx = buildStoredZip({
     'xl/workbook.xml': '<workbook><sheets><sheet name="Pricing" sheetId="1"/></sheets></workbook>',
-    'xl/sharedStrings.xml':
-      '<sst><si><t>Plan</t></si><si><t>Enterprise</t></si></sst>',
-    'xl/worksheets/sheet1.xml':
-      '<worksheet><sheetData>' +
+    'xl/sharedStrings.xml': '<sst><si><t>Plan</t></si><si><t>Enterprise</t></si></sst>',
+    'xl/worksheets/sheet1.xml': '<worksheet><sheetData>' +
       '<row r="1"><c t="s"><v>0</v></c><c t="inlineStr"><is><t>GBP</t></is></c></row>' +
       '<row r="2"><c t="s"><v>1</v></c><c><v>999</v></c></row>' +
       '</sheetData></worksheet>',
@@ -165,7 +163,8 @@ Deno.test('extractDocumentText extracts PPTX slides and ODT content', async () =
   assert(pptResult.text.includes('Next Steps'))
 
   const odt = buildStoredZip({
-    'content.xml': '<office:document-content><text:p>Hello ODT World</text:p></office:document-content>',
+    'content.xml':
+      '<office:document-content><text:p>Hello ODT World</text:p></office:document-content>',
   })
   const odtResult = await extractDocumentText(
     odt,

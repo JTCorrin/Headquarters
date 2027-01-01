@@ -1,4 +1,5 @@
-import { createClient, type SupabaseClient } from '@supabase/supabase-js'
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { serviceRoleDb } from './api-keys.ts'
 import type { Database } from '../_shared/database.ts'
 import {
   formatAgentFromHeader,
@@ -20,6 +21,8 @@ import {
 } from './documents.ts'
 import { composeEntityEmailMessage, handleEmailMessages } from './email-messages.ts'
 import { ApiError, parseLimit, parseUuid } from './http.ts'
+import { getInvoicePdfCopy } from './invoices.ts'
+import { Buffer } from 'node:buffer'
 import { handleLeads } from './leads.ts'
 import { listEntityEmailMessages, listMyEmailMessages } from './mailbox.ts'
 import { handleNotes } from './notes.ts'
@@ -91,6 +94,7 @@ const BILLING_ALLOWED_TOOLS = new Set([
   'get_vendor',
   'list_invoices',
   'get_invoice',
+  'get_invoice_pdf',
   'list_bills',
   'get_bill',
   'list_payments',
@@ -163,7 +167,9 @@ export function filterToolsForAuth<T extends { name: string }>(
     if (auth.membership.role === 'readonly' && ASSISTANT_JOB_TOOLS.has(t.name)) {
       return false
     }
-    if (auth.membership.role === 'readonly' && isWriteMcpTool(t.name) && t.name !== 'send_agent_email') {
+    if (
+      auth.membership.role === 'readonly' && isWriteMcpTool(t.name) && t.name !== 'send_agent_email'
+    ) {
       return false
     }
     return true
@@ -229,7 +235,8 @@ export const EXTENDED_TOOLS: McpToolDef[] = [
   },
   {
     name: 'get_org_config',
-    description: 'Get organisation configuration (name, default currency, timezone, locale, address, branding).',
+    description:
+      'Get organisation configuration (name, default currency, timezone, locale, address, branding).',
     inputSchema: {
       type: 'object',
       properties: {},
@@ -261,7 +268,8 @@ export const EXTENDED_TOOLS: McpToolDef[] = [
   },
   {
     name: 'list_entity_timeline',
-    description: 'List timeline events (notes, calls, emails, payments, status changes) for a specific entity.',
+    description:
+      'List timeline events (notes, calls, emails, payments, status changes) for a specific entity.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -667,8 +675,7 @@ export const EXTENDED_TOOLS: McpToolDef[] = [
   },
   {
     name: 'cancel_recurring_invoice',
-    description:
-      'Permanently cancel a recurring invoice schedule. Requires version for If-Match.',
+    description: 'Permanently cancel a recurring invoice schedule. Requires version for If-Match.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -781,7 +788,8 @@ export const EXTENDED_TOOLS: McpToolDef[] = [
   },
   {
     name: 'reply_email',
-    description: 'Reply to an existing synced email message using the current user’s connected mailbox.',
+    description:
+      'Reply to an existing synced email message using the current user’s connected mailbox.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -795,9 +803,26 @@ export const EXTENDED_TOOLS: McpToolDef[] = [
     },
   },
   {
+    name: 'get_invoice_pdf',
+    description:
+      'Get a branded invoice PDF without a status label, including for drafts. This does not send or change the invoice. The copy can be emailed to the requesting user even if they are not a saved invoice recipient. Pass the returned invoice_pdf object unchanged to send_agent_email to attach a copy. For a direct file download only, include_content returns the PDF as an embedded MCP resource.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', format: 'uuid' },
+        include_content: {
+          type: 'boolean',
+          description: 'Embed the PDF bytes for download. Omit for email.',
+        },
+      },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'send_agent_email',
     description:
-      'Send a text email from the organisation’s Headquarters AI Agent mailbox. This tool cannot attach PDFs or send invoices. Use send_invoice for invoice delivery. Requires Agent Email to be configured under Organisation → Integrations. Billing and readonly roles may only email themselves.',
+      'Send email from the Headquarters AI Agent mailbox. To attach an invoice copy, first call get_invoice_pdf and pass its invoice_pdf object. This leaves invoice status unchanged and sends only to the specified recipients. Use send_invoice for normal draft delivery through Invoice email. Requires Agent Email to be configured under Organisation → Integrations. Billing and readonly roles may only email themselves.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -817,6 +842,17 @@ export const EXTENDED_TOOLS: McpToolDef[] = [
         subject: { type: 'string', minLength: 1, maxLength: 300 },
         body_text: { type: 'string', minLength: 1, maxLength: 20000 },
         reply_to: { type: 'string', description: 'Optional Reply-To email address.' },
+        invoice_pdf: {
+          type: 'object',
+          description: 'Optional invoice PDF reference returned by get_invoice_pdf.',
+          properties: {
+            id: { type: 'string', format: 'uuid' },
+            number: { type: 'string', minLength: 1 },
+            version: { type: 'integer', minimum: 1 },
+          },
+          required: ['id', 'number', 'version'],
+          additionalProperties: false,
+        },
       },
       required: ['to', 'subject', 'body_text'],
       additionalProperties: false,
@@ -869,7 +905,8 @@ export const EXTENDED_TOOLS: McpToolDef[] = [
         entity_id: {
           type: 'string',
           format: 'uuid',
-          description: 'Optional entity UUID (omitted automatically when entity_type is "organisation").',
+          description:
+            'Optional entity UUID (omitted automatically when entity_type is "organisation").',
         },
         category: {
           type: 'string',
@@ -900,7 +937,8 @@ export const EXTENDED_TOOLS: McpToolDef[] = [
         entity_id: {
           type: 'string',
           format: 'uuid',
-          description: 'Entity UUID. Optional when entity_type is "organisation" (defaults to the active organisation).',
+          description:
+            'Entity UUID. Optional when entity_type is "organisation" (defaults to the active organisation).',
         },
         folder_id: {
           type: 'string',
@@ -1001,7 +1039,8 @@ export const EXTENDED_TOOLS: McpToolDef[] = [
           type: 'string',
           minLength: 1,
           maxLength: 160,
-          description: 'Document filename / display name (e.g. "Q4-Summary.md", "Receipt-104.pdf").',
+          description:
+            'Document filename / display name (e.g. "Q4-Summary.md", "Receipt-104.pdf").',
         },
         category: {
           type: 'string',
@@ -1021,7 +1060,8 @@ export const EXTENDED_TOOLS: McpToolDef[] = [
         folder_id: {
           type: ['string', 'null'],
           format: 'uuid',
-          description: 'Optional existing folder UUID (or parent folder when combined with folder_path).',
+          description:
+            'Optional existing folder UUID (or parent folder when combined with folder_path).',
         },
         folder_path: {
           type: ['string', 'null'],
@@ -1090,7 +1130,8 @@ export const EXTENDED_TOOLS: McpToolDef[] = [
         folder_path: {
           type: ['string', 'null'],
           maxLength: 1000,
-          description: 'Optional slash-delimited target folder path (missing folders created automatically by default).',
+          description:
+            'Optional slash-delimited target folder path (missing folders created automatically by default).',
         },
         create_folders: { type: 'boolean' },
       },
@@ -1199,7 +1240,8 @@ export const EXTENDED_TOOLS: McpToolDef[] = [
   },
   {
     name: 'get_assistant_job',
-    description: 'Get details and recent run history of one of the current user’s scheduled AI Assistant jobs.',
+    description:
+      'Get details and recent run history of one of the current user’s scheduled AI Assistant jobs.',
     inputSchema: {
       type: 'object',
       properties: { id: { type: 'string', format: 'uuid' } },
@@ -1241,7 +1283,10 @@ export const EXTENDED_TOOLS: McpToolDef[] = [
         month_of_year: { type: ['integer', 'null'], minimum: 1, maximum: 12 },
         month_end_policy: { type: 'string', enum: ['clamp', 'last_day', 'skip'] },
         local_run_time: { type: 'string', description: 'HH:MM or HH:MM:SS (default 09:00:00).' },
-        timezone: { type: 'string', description: 'IANA timezone (defaults to organisation timezone).' },
+        timezone: {
+          type: 'string',
+          description: 'IANA timezone (defaults to organisation timezone).',
+        },
         start_on: { type: ['string', 'null'], description: 'YYYY-MM-DD' },
         end_on: { type: ['string', 'null'], description: 'YYYY-MM-DD or null' },
         max_occurrences: { type: ['integer', 'null'], minimum: 1 },
@@ -1254,7 +1299,8 @@ export const EXTENDED_TOOLS: McpToolDef[] = [
         thread_mode: {
           type: 'string',
           enum: ['reuse_thread', 'new_thread'],
-          description: 'Reuse one Assistant thread across runs (default for recurring) or start a new thread each run.',
+          description:
+            'Reuse one Assistant thread across runs (default for recurring) or start a new thread each run.',
         },
       },
       required: ['name', 'prompt', 'schedule_type'],
@@ -1275,7 +1321,10 @@ export const EXTENDED_TOOLS: McpToolDef[] = [
         schedule_type: { type: 'string', enum: ['once', 'recurring'] },
         status: { type: 'string', enum: ['active', 'paused', 'cancelled'] },
         run_at: { type: ['string', 'null'] },
-        frequency: { type: ['string', 'null'], enum: ['hourly', 'daily', 'weekly', 'monthly', 'yearly'] },
+        frequency: {
+          type: ['string', 'null'],
+          enum: ['hourly', 'daily', 'weekly', 'monthly', 'yearly'],
+        },
         interval_count: { type: 'integer', minimum: 1, maximum: 365 },
         weekdays: { type: ['array', 'null'], items: { type: 'integer', minimum: 1, maximum: 7 } },
         day_of_month: { type: ['integer', 'null'], minimum: 1, maximum: 31 },
@@ -1295,7 +1344,8 @@ export const EXTENDED_TOOLS: McpToolDef[] = [
   },
   {
     name: 'delete_assistant_job',
-    description: 'Delete/cancel one of the current user’s scheduled AI Assistant jobs. Requires version for If-Match.',
+    description:
+      'Delete/cancel one of the current user’s scheduled AI Assistant jobs. Requires version for If-Match.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1456,23 +1506,21 @@ async function runSearchCrm(
 
   const isBilling = auth.membership.role === 'billing'
   const allowedByRole = new Set<string>(
-    isBilling
-      ? ['clients', 'vendors', 'invoices', 'bills', 'products', 'documents']
-      : [
-        'contacts',
-        'clients',
-        'leads',
-        'projects',
-        'tasks',
-        'invoices',
-        'quotes',
-        'bills',
-        'vendors',
-        'products',
-        'meetings',
-        'documents',
-        ...(auth.actorType === 'user' ? ['notes'] : []),
-      ],
+    isBilling ? ['clients', 'vendors', 'invoices', 'bills', 'products', 'documents'] : [
+      'contacts',
+      'clients',
+      'leads',
+      'projects',
+      'tasks',
+      'invoices',
+      'quotes',
+      'bills',
+      'vendors',
+      'products',
+      'meetings',
+      'documents',
+      ...(auth.actorType === 'user' ? ['notes'] : []),
+    ],
   )
   const requested = Array.isArray(args.types) && args.types.length > 0
     ? args.types.filter((t): t is string => typeof t === 'string' && allowedByRole.has(t))
@@ -1546,7 +1594,9 @@ async function runSearchCrm(
         case 'invoices': {
           const { data } = await db
             .from('invoices')
-            .select('id,number,status,client_id,total_cents,balance_due_cents,currency,due_on,version')
+            .select(
+              'id,number,status,client_id,total_cents,balance_due_cents,currency,due_on,version',
+            )
             .eq('org_id', orgId)
             .is('deleted_at', null)
             .or(`number.ilike.${pattern},notes.ilike.${pattern}`)
@@ -1568,7 +1618,9 @@ async function runSearchCrm(
         case 'bills': {
           const { data } = await db
             .from('bills')
-            .select('id,number,vendor_reference,status,vendor_id,total_cents,balance_due_cents,currency,due_on,version')
+            .select(
+              'id,number,vendor_reference,status,vendor_id,total_cents,balance_due_cents,currency,due_on,version',
+            )
             .eq('org_id', orgId)
             .is('deleted_at', null)
             .or(`number.ilike.${pattern},vendor_reference.ilike.${pattern},notes.ilike.${pattern}`)
@@ -1650,6 +1702,26 @@ async function runSearchCrm(
   }
 }
 
+function invoiceActor(auth: McpActorAuth) {
+  if (auth.actorType === 'user') return null
+  if (!auth.userId) throw new ApiError(403, 'FORBIDDEN', 'Invoice PDFs require a user-backed actor')
+  return auth.userId
+}
+
+async function resolveAgentInvoicePdf(
+  auth: McpActorAuth,
+  value: unknown,
+  requestId: string,
+) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new ApiError(422, 'VALIDATION_ERROR', 'Use the invoice_pdf returned by get_invoice_pdf')
+  }
+  const ref = value as Record<string, unknown>
+  const id = parseUuid(requireString(ref, 'id'), 'id')
+  const expected = { number: requireString(ref, 'number'), version: requireVersion(ref) }
+  return await getInvoicePdfCopy(auth.db, auth.orgId, id, requestId, invoiceActor(auth), expected)
+}
+
 /**
  * Returns `null` if `name` is not handled here (so `mcp.ts` falls through to unknown tool).
  */
@@ -1658,6 +1730,7 @@ export async function callExtendedTool(
   name: string,
   args: Record<string, unknown>,
   requestId: string,
+  getService: typeof serviceRoleDb = serviceRoleDb,
 ): Promise<Record<string, unknown> | null> {
   const { db, orgId, membership } = auth
   const role = membership.role
@@ -2158,19 +2231,52 @@ export async function callExtendedTool(
       return await toolResultFromHttp(response)
     }
 
+    case 'get_invoice_pdf': {
+      const id = parseUuid(requireString(args, 'id'), 'id')
+      const pdf = await getInvoicePdfCopy(db, orgId, id, requestId, invoiceActor(auth))
+      const result = toolSuccess({
+        invoice_pdf: pdf.invoice_pdf,
+        status: pdf.status,
+        filename: pdf.filename,
+        content_type: pdf.contentType,
+        size_bytes: pdf.bytes.length,
+      })
+      if (args.include_content === true) {
+        result.content = [...(result.content as unknown[]), {
+          type: 'resource',
+          resource: {
+            uri: `invoice-pdf://${orgId}/${id}/${pdf.invoice_pdf.version}/${pdf.filename}`,
+            mimeType: pdf.contentType,
+            blob: Buffer.from(pdf.bytes).toString('base64'),
+          },
+        }]
+      }
+      return result
+    }
+
     case 'send_agent_email': {
       if (auth.actorType === 'api_key' && !auth.allowDelegatedAgentEmail) {
-        throw new ApiError(403, 'FORBIDDEN', 'Autonomous runs cannot invoke send_agent_email directly')
+        throw new ApiError(
+          403,
+          'FORBIDDEN',
+          'Autonomous runs cannot invoke send_agent_email directly',
+        )
       }
       const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
       const parseEmailList = (raw: unknown, field: string, required: boolean): string[] => {
         if (raw == null) {
-          if (required) throw new ApiError(422, 'VALIDATION_ERROR', `${field} is required`, { [field]: 'Required' })
+          if (required) {
+            throw new ApiError(422, 'VALIDATION_ERROR', `${field} is required`, {
+              [field]: 'Required',
+            })
+          }
           return []
         }
         const arr = Array.isArray(raw) ? raw : typeof raw === 'string' ? [raw] : null
         if (!arr) {
-          throw new ApiError(422, 'VALIDATION_ERROR', `${field} must be an array of emails`, { [field]: 'Must be an array' })
+          throw new ApiError(422, 'VALIDATION_ERROR', `${field} must be an array of emails`, {
+            [field]: 'Must be an array',
+          })
         }
         const out: string[] = []
         const seen = new Set<string>()
@@ -2188,9 +2294,14 @@ export async function callExtendedTool(
           out.push(cleaned)
         }
         if (required && out.length === 0) {
-          throw new ApiError(422, 'VALIDATION_ERROR', `${field} must include at least one recipient`, {
-            [field]: 'At least one email address is required',
-          })
+          throw new ApiError(
+            422,
+            'VALIDATION_ERROR',
+            `${field} must include at least one recipient`,
+            {
+              [field]: 'At least one email address is required',
+            },
+          )
         }
         if (out.length > 10) {
           throw new ApiError(422, 'VALIDATION_ERROR', `${field} supports at most 10 recipients`, {
@@ -2219,7 +2330,9 @@ export async function callExtendedTool(
         const { data: dir } = await db.rpc('list_org_member_directory', { p_org_id: orgId })
         const rows = Array.isArray(dir) ? (dir as Array<Record<string, unknown>>) : []
         const selfRow = rows.find((r) => r.user_id === auth.userId)
-        const selfEmail = typeof selfRow?.email === 'string' ? selfRow.email.trim().toLowerCase() : ''
+        const selfEmail = typeof selfRow?.email === 'string'
+          ? selfRow.email.trim().toLowerCase()
+          : ''
         const allRecipients = [...to, ...cc]
         if (!selfEmail || allRecipients.some((addr) => addr !== selfEmail)) {
           throw new ApiError(
@@ -2230,15 +2343,11 @@ export async function callExtendedTool(
         }
       }
 
-      const url = Deno.env.get('SUPABASE_URL')
-      const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
-      if (!url || !serviceKey) {
-        throw new ApiError(500, 'INTERNAL_ERROR', 'Service credentials are unavailable')
-      }
-      const service = createClient<Database>(url, serviceKey, {
-        auth: { persistSession: false, autoRefreshToken: false },
-      })
+      const pdf = args.invoice_pdf !== undefined
+        ? await resolveAgentInvoicePdf(auth, args.invoice_pdf, requestId)
+        : undefined
 
+      const service = getService()
       const resolved = await resolveOrgAgentEmailAuth(service, orgId)
       if (!resolved || resolved.creds.status !== 'active') {
         throw new ApiError(
@@ -2286,6 +2395,9 @@ export async function callExtendedTool(
           replyTo: replyTo ?? creds.reply_to ?? creds.email_address,
           subject,
           bodyText,
+          attachments: pdf
+            ? [{ filename: pdf.filename, contentType: pdf.contentType, bytes: pdf.bytes }]
+            : undefined,
           messageId,
         })
       } catch (err) {
@@ -2319,7 +2431,7 @@ export async function callExtendedTool(
         subject,
         body_preview: bodyText.trim().slice(0, 1000) || null,
         status: 'sent',
-        tool_calls_used: ['send_agent_email'],
+        tool_calls_used: pdf ? ['get_invoice_pdf', 'send_agent_email'] : ['send_agent_email'],
         completed_at: new Date().toISOString(),
       })
 
@@ -2331,6 +2443,9 @@ export async function callExtendedTool(
         ...(cc.length > 0 ? { cc } : {}),
         subject,
         message_id: messageId,
+        ...(pdf
+          ? { attachment: pdf.filename, invoice_pdf: pdf.invoice_pdf, invoice_status: pdf.status }
+          : {}),
       })
     }
 
@@ -2343,10 +2458,8 @@ export async function callExtendedTool(
           (args.direction === 'inbound' || args.direction === 'outbound')
         ? args.direction
         : null
-      const status = typeof args.status === 'string' &&
-          ['sent', 'replied', 'ignored', 'failed', 'processing'].includes(args.status)
-        ? args.status
-        : null
+      const statuses = ['sent', 'replied', 'ignored', 'failed', 'processing'] as const
+      const status = statuses.find((value) => value === args.status)
 
       const baseCols =
         'id,direction,sender_email,recipient_emails,matched_membership_id,matched_role,subject,status,ignore_reason,error_message,tool_calls_used,blocked_tools,assistant_thread_id,created_at,completed_at'

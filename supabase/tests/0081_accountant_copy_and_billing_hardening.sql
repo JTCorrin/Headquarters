@@ -152,13 +152,19 @@ with v as (
 )
 update _acc_fixture set vendor_id = v.id from v;
 
-with b as (
-  insert into public.bills (org_id, vendor_id, currency, issue_on, due_on, created_by, updated_by)
-  select org_id, vendor_id, 'GBP', current_date, current_date + 30, owner_id, owner_id
-  from _acc_fixture
-  returning id
-)
-update _acc_fixture set bill_id = b.id from b;
+select pg_temp.as_user((select owner_id from _acc_fixture));
+
+update _acc_fixture
+set bill_id = (public.create_bill_draft(
+  org_id,
+  jsonb_build_object(
+    'vendor_id', vendor_id,
+    'number', 'ACC-BILL-1',
+    'currency', 'GBP',
+    'issue_on', current_date,
+    'due_on', current_date + 30
+  )
+) #>> '{bill,id}')::uuid;
 
 -- Seed timeline events: one on client (non-financial CRM note), one on bill (financial)
 insert into public.timeline_events (org_id, entity_type, entity_id, kind, title, actor_type, actor_id)
@@ -170,12 +176,12 @@ select org_id, 'bill', bill_id, 'status', 'Bill approved', 'user', owner_id from
 -- Seed bill document and client document
 with bd as (
   insert into public.documents (
-    org_id, bucket, storage_path, name, category, mime_type, size_bytes, sha256, status, created_by, updated_by
+    org_id, bucket, storage_path, name, category, mime_type, size_bytes, sha256, status, uploaded_at, created_by, updated_by
   )
   select
     org_id, 'org-documents', org_id::text || '/bill-receipt.pdf',
     'vendor-receipt.pdf', 'receipt', 'application/pdf', 1234,
-    repeat('a', 64), 'ready', owner_id, owner_id
+    repeat('a', 64), 'ready', now(), owner_id, owner_id
   from _acc_fixture
   returning id
 )
@@ -186,12 +192,12 @@ select org_id, bill_doc_id, 'bill', bill_id, owner_id, owner_id from _acc_fixtur
 
 with cd as (
   insert into public.documents (
-    org_id, bucket, storage_path, name, category, mime_type, size_bytes, sha256, status, created_by, updated_by
+    org_id, bucket, storage_path, name, category, mime_type, size_bytes, sha256, status, uploaded_at, created_by, updated_by
   )
   select
     org_id, 'org-documents', org_id::text || '/client-contract.pdf',
     'client-contract.pdf', 'contract', 'application/pdf', 2345,
-    repeat('b', 64), 'ready', owner_id, owner_id
+    repeat('b', 64), 'ready', now(), owner_id, owner_id
   from _acc_fixture
   returning id
 )

@@ -12,6 +12,7 @@ import {
   sendSmtpMail,
   setOpenSmtpConnectionForTests,
   SmtpSendError,
+  writeSmtpBytes,
 } from '../_shared/smtp-outbound.ts'
 import {
   emailComposeIdempotencyPayload,
@@ -363,5 +364,27 @@ Deno.test('sendSmtpMail rejects empty host', async () => {
         messageId: '<id@test>',
       }),
     SmtpSendError,
+  )
+})
+
+Deno.test('SMTP sends all bytes on short writes and fails on a stalled socket', async () => {
+  const input = new TextEncoder().encode(
+    'Subject: Invoice £500\r\n\r\n' + 'x'.repeat(65000),
+  )
+  const output = new Uint8Array(input.length)
+  let offset = 0
+  await writeSmtpBytes({
+    write(bytes) {
+      const chunk = bytes.subarray(0, 1000)
+      output.set(chunk, offset)
+      offset += chunk.length
+      return Promise.resolve(chunk.length)
+    },
+  }, input)
+  assertEquals(output, input)
+  await assertRejects(
+    () => writeSmtpBytes({ write: () => Promise.resolve(0) }, input),
+    SmtpSendError,
+    'stalled',
   )
 })

@@ -1,6 +1,14 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database, Json, TimelineEventRow } from '../_shared/database.ts'
-import { ApiError, etag, jsonBody, jsonResponse, parseLimit, parseUuid, parseVersion } from './http.ts'
+import {
+  ApiError,
+  etag,
+  jsonBody,
+  jsonResponse,
+  parseLimit,
+  parseUuid,
+  parseVersion,
+} from './http.ts'
 
 const TIMELINE_SELECT =
   'id,org_id,entity_type,entity_id,kind,title,body,actor_type,actor_id,source_type,source_id,payload,occurred_at,created_at,updated_at,updated_by_type,updated_by_id,version'

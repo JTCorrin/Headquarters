@@ -1,166 +1,212 @@
-import { PDFDocument, rgb, StandardFonts } from 'npm:pdf-lib@1.17.1'
+import type { SupabaseClient } from '@supabase/supabase-js'
+import type { Database, InvoiceLineRow, InvoiceRow, Json } from './database.ts'
+import { formatOrgLetterheadLines } from './letterhead.ts'
+import {
+  buildMoneyDocumentDef,
+  invoiceDocumentLine,
+  type MoneyDocumentInput,
+} from './money-document.ts'
+import { InvoiceDocumentMailError } from './invoice-document-mail.ts'
+import { Buffer } from 'node:buffer'
 
-export type InvoicePdfLineInput = {
-  description: string
-  quantity: number
-  unitLabel?: string | null
-  /** Line discount percent (0–100); shown on the description when > 0. */
-  discountPercent?: number | null
-  totalCents: number
+type DatabaseClient = SupabaseClient<Database>
+type Invoice = Pick<
+  InvoiceRow,
+  | 'id'
+  | 'number'
+  | 'client_id'
+  | 'party_snapshot'
+  | 'issue_on'
+  | 'due_on'
+  | 'currency'
+  | 'subtotal_cents'
+  | 'discount_cents'
+  | 'tax_cents'
+  | 'total_cents'
+>
+type Line = Pick<
+  InvoiceLineRow,
+  | 'id'
+  | 'sku_snapshot'
+  | 'description'
+  | 'quantity'
+  | 'unit_price_cents'
+  | 'discount_percent'
+  | 'total_cents'
+>
+
+// Use the same self-contained renderer and embedded Roboto fonts as Download PDF.
+// Load them only on the email path, not on every API request.
+async function loadRenderer() {
+  const [{ default: pdfMake }, { default: fonts }] = await Promise.all([
+    import('npm:pdfmake@0.3.11/build/pdfmake.js'),
+    import('npm:pdfmake@0.3.11/build/vfs_fonts.js'),
+  ])
+  pdfMake.addVirtualFileSystem(fonts)
+  return pdfMake
 }
 
-export type InvoicePdfInput = {
-  orgName: string
-  invoiceNumber: string
-  clientName: string
-  issueOn: string
-  dueOn: string
-  currency: string
-  lines: InvoicePdfLineInput[]
-  subtotalCents: number
-  discountCents: number
-  taxCents: number
-  totalCents: number
-}
+let renderer: ReturnType<typeof loadRenderer> | undefined
 
-function formatMoney(cents: number, currency: string): string {
-  const amount = cents / 100
+export async function buildInvoicePdfBytes(
+  input: MoneyDocumentInput,
+): Promise<Uint8Array> {
+  renderer ??= loadRenderer().catch((error) => {
+    renderer = undefined
+    throw error
+  })
+  const pdfMake = await renderer
+  const render = async (data: MoneyDocumentInput) =>
+    new Uint8Array(
+      await pdfMake.createPdf(buildMoneyDocumentDef(data)).getBuffer(),
+    )
   try {
-    return new Intl.NumberFormat('en-GB', { style: 'currency', currency }).format(amount)
-  } catch {
-    return `${currency} ${amount.toFixed(2)}`
-  }
-}
-
-function truncate(text: string, max: number): string {
-  const trimmed = text.trim()
-  if (trimmed.length <= max) return trimmed
-  return `${trimmed.slice(0, Math.max(0, max - 1))}…`
-}
-
-export async function buildInvoicePdfBytes(input: InvoicePdfInput): Promise<Uint8Array> {
-  const pdf = await PDFDocument.create()
-  let page = pdf.addPage([595.28, 841.89])
-  const font = await pdf.embedFont(StandardFonts.Helvetica)
-  const fontBold = await pdf.embedFont(StandardFonts.HelveticaBold)
-
-  const margin = 50
-  let y = page.getHeight() - margin
-  const lineHeight = 14
-  const black = rgb(0.1, 0.1, 0.1)
-  const muted = rgb(0.35, 0.35, 0.35)
-
-  const drawText = (
-    text: string,
-    x: number,
-    size: number,
-    bold = false,
-    color = black,
-  ) => {
-    page.drawText(text, {
-      x,
-      y,
-      size,
-      font: bold ? fontBold : font,
-      color,
-    })
-  }
-
-  drawText(input.orgName, margin, 20, true)
-  y -= 28
-  drawText('INVOICE', margin, 16, true)
-  y -= 22
-
-  const metaX = 360
-  let metaY = page.getHeight() - margin - 28
-  const metaRows: Array<[string, string]> = [
-    ['Invoice #', input.invoiceNumber],
-    ['Issue date', input.issueOn],
-    ['Due date', input.dueOn],
-    ['Client', input.clientName],
-  ]
-  for (const [label, value] of metaRows) {
-    page.drawText(label, { x: metaX, y: metaY, size: 9, font, color: muted })
-    page.drawText(truncate(value, 40), {
-      x: metaX + 72,
-      y: metaY,
-      size: 9,
-      font: fontBold,
-      color: black,
-    })
-    metaY -= lineHeight
-  }
-
-  y -= 10
-  page.drawLine({
-    start: { x: margin, y },
-    end: { x: page.getWidth() - margin, y },
-    thickness: 1,
-    color: rgb(0.85, 0.85, 0.85),
-  })
-  y -= 18
-
-  const colDesc = margin
-  const colQty = 320
-  const colUnit = 370
-  const colTotal = 470
-
-  function drawColumns() {
-    drawText('Description', colDesc, 10, true, muted)
-    drawText('Qty', colQty, 10, true, muted)
-    drawText('Unit', colUnit, 10, true, muted)
-    drawText('Total', colTotal, 10, true, muted)
-    y -= lineHeight + 4
-  }
-
-  drawColumns()
-  for (const line of input.lines) {
-    if (y < margin + 120) {
-      page = pdf.addPage([page.getWidth(), page.getHeight()])
-      y = page.getHeight() - margin
-      drawText(`Invoice ${input.invoiceNumber} (continued)`, margin, 12, true)
-      y -= 24
-      drawColumns()
+    return await render(input)
+  } catch (error) {
+    // Match the text letterhead fallback for an unreadable stored logo.
+    if (!input.orgLogoDataUrl || !String(error).includes('Invalid image')) {
+      throw error
     }
-    const discount = line.discountPercent != null && line.discountPercent > 0
-      ? Number(line.discountPercent)
-      : 0
-    const desc = discount > 0
-      ? `${truncate(line.description, 40)} (-${discount}%)`
-      : truncate(line.description, 52)
-    drawText(desc, colDesc, 10)
-    page.drawText(String(line.quantity), { x: colQty, y, size: 10, font, color: black })
-    drawText(truncate(line.unitLabel?.trim() || '—', 10), colUnit, 10)
-    drawText(formatMoney(line.totalCents, input.currency), colTotal, 10)
-    y -= lineHeight
+    return await render({ ...input, orgLogoDataUrl: undefined })
+  }
+}
+
+async function loadLogo(
+  service: DatabaseClient,
+  orgId: string,
+  path?: string | null,
+) {
+  // Never let a user-controlled path read another organisation's objects.
+  if (
+    !path ||
+    !['png', 'jpg', 'jpeg'].some((ext) => path === `org/${orgId}/branding/logo.${ext}`)
+  ) {
+    return undefined
+  }
+  const { data, error } = await service.storage.from('org-assets').download(
+    path,
+  )
+  if (error || !data || data.size > 2_097_152) return undefined
+  const mime = path.endsWith('.png') ? 'image/png' : 'image/jpeg'
+  return `data:${mime};base64,${Buffer.from(await data.arrayBuffer()).toString('base64')}`
+}
+
+function clientNameFromSnapshot(snapshot: Json | null) {
+  if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) {
+    return
+  }
+  const client = snapshot.client
+  if (!client || typeof client !== 'object' || Array.isArray(client)) return
+  return typeof client.name === 'string' ? client.name.trim() : undefined
+}
+
+async function resolveRecipients(
+  db: DatabaseClient,
+  orgId: string,
+  invoiceId: string,
+) {
+  const { data: rows, error } = await db.from('invoice_recipients')
+    .select('contact_id, position, is_billing')
+    .eq('invoice_id', invoiceId).eq('org_id', orgId).order('position')
+  if (error) throw error
+  if (!rows?.length) return { toAddresses: [], attentionLine: undefined }
+
+  const { data: contacts, error: contactsError } = await db.from('contacts')
+    .select('id, primary_email, display_name').eq('org_id', orgId)
+    .in('id', rows.map((row) => row.contact_id)).is('deleted_at', null)
+  if (contactsError) throw contactsError
+  const byId = new Map(contacts?.map((contact) => [contact.id, contact]))
+  const toAddresses: string[] = []
+  const names: string[] = []
+  for (const row of rows) {
+    const contact = byId.get(row.contact_id)
+    const email = contact?.primary_email?.trim()
+    if (email) toAddresses.push(email)
+    // The same PDF goes to every recipient. Don't list email addresses on it.
+    const name = contact?.display_name?.trim()
+    if (!name || name.includes('@')) continue
+    if (row.is_billing) names.unshift(name)
+    else names.push(name)
+  }
+  const attentionLine = names.length
+    ? 'Attn: ' + names[0] +
+      (names.length > 1 ? '; ' + names.slice(1).join(', ') : '')
+    : undefined
+  return { toAddresses, attentionLine }
+}
+
+/** Manual Send, MCP and scheduled deliveries must all prepare the same attachment. */
+export async function prepareInvoicePdf(
+  db: DatabaseClient,
+  orgId: string,
+  invoice: Invoice,
+  lines: Line[],
+  mode: 'delivery' | 'copy',
+  getService: () => DatabaseClient = () => db,
+) {
+  const { toAddresses, attentionLine } = await resolveRecipients(
+    db,
+    orgId,
+    invoice.id,
+  )
+  if (mode === 'delivery' && !toAddresses.length) {
+    throw new InvoiceDocumentMailError(
+      'recipients_missing',
+      'Add a recipient with an email address before sending this invoice',
+    )
   }
 
-  y -= 8
-  page.drawLine({
-    start: { x: colTotal - 20, y },
-    end: { x: page.getWidth() - margin, y },
-    thickness: 1,
-    color: rgb(0.85, 0.85, 0.85),
+  const { data: org, error: orgError } = await db.from('organisations')
+    .select(
+      'name,legal_name,logo_path,billing_email,phone,website_url,tax_identifier,registration_number,address_line1,address_line2,city,region,postal_code,country_code',
+    )
+    .eq('id', orgId).maybeSingle()
+  if (orgError) throw orgError
+  const { data: client, error: clientError } = await db.from('clients').select(
+    'name',
+  )
+    .eq('id', invoice.client_id).eq('org_id', orgId).is('deleted_at', null)
+    .maybeSingle()
+  if (clientError) throw clientError
+
+  const orgName = org?.legal_name?.trim() || org?.name?.trim() ||
+    'Organisation'
+  const clientName = clientNameFromSnapshot(invoice.party_snapshot) ||
+    client?.name?.trim() || 'Client'
+  const invoiceNumber = invoice.number?.trim() || invoice.id.slice(0, 8)
+  const pdfBytes = await buildInvoicePdfBytes({
+    kind: 'invoice',
+    orgName: org?.name?.trim() || orgName,
+    orgAddressLines: org ? formatOrgLetterheadLines(org) : [],
+    orgLogoDataUrl: org?.logo_path ? await loadLogo(getService(), orgId, org.logo_path) : undefined,
+    documentNumber: invoiceNumber,
+    partyLabel: 'Bill to',
+    partyName: clientName,
+    attentionLine,
+    issueDate: invoice.issue_on,
+    dueOn: invoice.due_on,
+    currency: invoice.currency,
+    lines: lines.map(invoiceDocumentLine),
+    totals: {
+      subtotalCents: invoice.subtotal_cents,
+      discountCents: invoice.discount_cents,
+      taxCents: invoice.tax_cents,
+      totalCents: invoice.total_cents,
+    },
   })
-  y -= 18
-
-  const totals: Array<[string, number]> = [
-    ['Subtotal', input.subtotalCents],
-    ['Discount', input.discountCents],
-    ['Tax', input.taxCents],
-    ['Total due', input.totalCents],
-  ]
-  for (const [label, cents] of totals) {
-    page.drawText(label, { x: colTotal - 70, y, size: 10, font, color: muted })
-    page.drawText(formatMoney(cents, input.currency), {
-      x: colTotal,
-      y,
-      size: label === 'Total due' ? 11 : 10,
-      font: label === 'Total due' ? fontBold : font,
-      color: black,
-    })
-    y -= lineHeight
+  return {
+    orgId,
+    toAddresses,
+    orgName,
+    clientName,
+    invoiceNumber,
+    pdfBytes,
+    pdfFilename: `invoice-${invoiceNumber.replace(/[^a-zA-Z0-9._-]+/g, '-')}.pdf`,
+    issueOn: invoice.issue_on,
+    dueOn: invoice.due_on,
+    totalLabel: new Intl.NumberFormat('en-GB', {
+      style: 'currency',
+      currency: invoice.currency,
+    }).format(invoice.total_cents / 100),
   }
-
-  return new Uint8Array(await pdf.save())
 }

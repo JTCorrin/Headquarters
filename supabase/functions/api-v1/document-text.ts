@@ -1291,20 +1291,19 @@ export async function extractDocumentText(
       ext === 'odp'
     ) {
       const text = await extractOpenDocumentText(bytes)
-      return text
-        ? { status: 'extracted', text }
-        : {
-          status: 'no_extractable_text',
-          text: '',
-          warning: 'No readable text found in OpenDocument file.',
-        }
+      return text ? { status: 'extracted', text } : {
+        status: 'no_extractable_text',
+        text: '',
+        warning: 'No readable text found in OpenDocument file.',
+      }
     }
 
     return {
       status: 'unsupported_format',
       text: '',
-      warning:
-        `Text extraction is not supported for ${mime || 'this file type'} (supported: PDF, DOCX, XLSX, PPTX, ODT/ODS/ODP, RTF, TXT, CSV, VTT, EML).`,
+      warning: `Text extraction is not supported for ${
+        mime || 'this file type'
+      } (supported: PDF, DOCX, XLSX, PPTX, ODT/ODS/ODP, RTF, TXT, CSV, VTT, EML).`,
     }
   } catch (error) {
     return {

@@ -26,6 +26,7 @@ export type MembershipRole = Database['public']['Tables']['memberships']['Row'][
 
 export const AUTONOMOUS_BLOCKED_TOOLS = new Set<string>([
   'send_invoice',
+  'mark_invoice_sent',
   'void_invoice',
   'delete_invoice_draft',
   'send_quote',
@@ -241,7 +242,9 @@ function sanitizeSchemaNode(node: unknown): Record<string, unknown> {
       out.items = sanitizeSchemaNode(value)
       continue
     }
-    if (key === 'additionalProperties' && value && typeof value === 'object' && !Array.isArray(value)) {
+    if (
+      key === 'additionalProperties' && value && typeof value === 'object' && !Array.isArray(value)
+    ) {
       out.additionalProperties = sanitizeSchemaNode(value)
       continue
     }
@@ -450,8 +453,9 @@ async function callGoogleTurn(
   tools: McpToolDef[],
   fetchImpl: typeof fetch,
 ): Promise<LlmTurnResult> {
-  const url =
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.model)}:generateContent`
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${
+    encodeURIComponent(config.model)
+  }:generateContent`
   const response = await fetchImpl(url, {
     method: 'POST',
     headers: {
@@ -596,8 +600,9 @@ export async function runAutonomousPromptLoop(
   if (isAiCompletionStubMode() || shouldStubAiCompletion(providerConfig.apiKey)) {
     const prefix = options.stubReplyPrefix ?? 'I received your request in stub mode'
     return {
-      replyText:
-        `Hello,\n\n${prefix}:\n"${userPrompt.slice(0, 200)}"\n\nBest regards,\nHeadquarters Assistant`,
+      replyText: `Hello,\n\n${prefix}:\n"${
+        userPrompt.slice(0, 200)
+      }"\n\nBest regards,\nHeadquarters Assistant`,
       toolCallsUsed,
       blockedTools,
     }
@@ -629,8 +634,8 @@ export async function runAutonomousPromptLoop(
 
     const toolResults: Array<{ id: string; name: string; content: string }> = []
     for (const call of turn.toolCalls) {
-      const blockedByPolicy =
-        AUTONOMOUS_BLOCKED_TOOLS.has(call.name) && !options.allowExtraTools?.has(call.name)
+      const blockedByPolicy = AUTONOMOUS_BLOCKED_TOOLS.has(call.name) &&
+        !options.allowExtraTools?.has(call.name)
       if (blockedByPolicy || !allowedToolNames.has(call.name)) {
         blockedTools.push(call.name)
         toolResults.push({
