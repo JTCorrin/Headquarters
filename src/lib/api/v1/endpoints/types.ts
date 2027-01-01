@@ -142,6 +142,9 @@ import type {
 	ApiMailboxSyncIntervalPatchResult,
 	ApiMailboxSyncResult,
 	ApiMailboxTestResult,
+	AgentInboxPage,
+	AgentInboxMessage,
+	AgentInboxAction,
 	ApiOrgAgentEmailAccount,
 	ApiOrgAgentEmailPutBody,
 	ApiOrgAgentEmailRun,
@@ -281,6 +284,14 @@ export interface OrgInvoiceEmailEndpoints {
 }
 
 export interface OrgAgentEmailEndpoints {
+	inbox(view: 'pending' | 'history', offset: number): Promise<AgentInboxPage>;
+	message(id: string): Promise<AgentInboxMessage>;
+	review(
+		id: string,
+		version: number,
+		action: AgentInboxAction,
+		reply?: string
+	): Promise<AgentInboxMessage>;
 	get(signal?: AbortSignal): Promise<ApiOrgAgentEmailAccount | null>;
 	put(body: ApiOrgAgentEmailPutBody, signal?: AbortSignal): Promise<ApiOrgAgentEmailAccount>;
 	test(signal?: AbortSignal): Promise<ApiOrgAgentEmailTestResult>;

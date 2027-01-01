@@ -169,7 +169,16 @@ export interface OrgAgentEmailRunResource {
 	matched_membership_id: string | null;
 	matched_role: string | null;
 	subject: string | null;
-	status: 'processing' | 'replied' | 'sent' | 'ignored' | 'failed';
+	status:
+		| 'processing'
+		| 'replied'
+		| 'sent'
+		| 'ignored'
+		| 'failed'
+		| 'pending_review'
+		| 'denied'
+		| 'sending'
+		| 'delivery_unknown';
 	ignore_reason: string | null;
 	tool_calls_used: string[];
 	blocked_tools: string[];

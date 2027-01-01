@@ -21,6 +21,7 @@ import {
   parseUidValidity,
   probeImap,
   runImapCommandForTests,
+  runImapInboxSync,
   safeMailboxSyncFailureMessage,
   selectUidsForCycle,
   setOpenImapConnectionForTests,
@@ -81,8 +82,11 @@ Deno.test('parseHeaderBlock unfolds and lowercases keys', () => {
 
 Deno.test('extractBodyLiteral reads BODY[TEXT] payload', () => {
   const header = 'From: a@b.com\r\n'
-  const block =
-    `* 1 FETCH (UID 9 BODY[TEXT]<0.100> {11}\nHello world BODY[HEADER.FIELDS (FROM)] {${header.length}}\n${header})`
+  const block = [
+    '* 1 FETCH (UID 9 BODY[TEXT]<0.100> {11}\nHello world',
+    ` BODY[HEADER.FIELDS (FROM)] {${header.length}}\n${header}`,
+    ')',
+  ]
   assertEquals(extractBodyLiteral(block, 'TEXT'), 'Hello world')
   assertEquals(extractBodyLiteral(block, 'HEADER.FIELDS'), header)
 })
@@ -196,9 +200,8 @@ Deno.test('Dovecot-style FETCH literals: no phantom post-literal CRLF', async ()
   )
   assertEquals(result.status, 'OK')
 
-  const combined = result.untagged.join('\n')
-  assertEquals(extractBodyLiteral(combined, 'HEADER.FIELDS'), header)
-  assertEquals(extractBodyLiteral(combined, 'TEXT'), text)
+  assertEquals(extractBodyLiteral(result.untagged, 'HEADER.FIELDS'), header)
+  assertEquals(extractBodyLiteral(result.untagged, 'TEXT'), text)
 })
 
 Deno.test('safeMailboxSyncFailureMessage keeps select/search/fetch distinct', () => {
@@ -509,4 +512,56 @@ Deno.test('assertSafeOutboundHost allows public A records and pins the address',
 Deno.test('assertSafeOutboundHost allows synthetic example.test hosts', async () => {
   const target = await assertSafeOutboundHost('imap.example.test')
   assertEquals(target.connectHost, 'imap.example.test')
+})
+
+Deno.test('agent recovery searches by Message-ID and preserves literal boundaries and Unicode', async () => {
+  const header =
+    'From: client@example.org\r\nMessage-ID: <a@example.org>\r\nSubject: Payment\r\n\r\n'
+  const body = 'Received £20\r\n* 2 FETCH (UID 98)\r\nThanks!'
+  const size = (s: string) => new TextEncoder().encode(s).length
+  const response =
+    `* 1 FETCH (UID 9 BODY[HEADER.FIELDS (FROM SUBJECT MESSAGE-ID)] {${size(header)}}\r\n` +
+    `${header} BODY[TEXT]<0> {${size(body)}}\r\n${body})\r\nA0001 OK FETCH completed\r\n`
+  const commands: string[] = []
+  setOpenImapConnectionForTests(() =>
+    Promise.resolve({
+      readGreeting: () => Promise.resolve(),
+      close: () => {},
+      command: (command) => {
+        commands.push(command)
+        if (command.startsWith('UID FETCH')) {
+          return runImapCommandForTests(scriptedConn(response), command, 'IMAP FETCH', 2000)
+        }
+        return Promise.resolve({
+          status: 'OK',
+          text: 'OK',
+          untagged: command.startsWith('UID SEARCH') ? ['* SEARCH 9'] : [],
+        })
+      },
+    })
+  )
+  try {
+    const result = await runImapInboxSync({
+      host: 'imap.example.org',
+      port: 993,
+      security: 'tls',
+      username: 'test',
+      password: 'test',
+      lookbackDays: 0,
+      maxMessages: 5,
+      maxBodyBytes: 1024,
+      messageId: '<a@example.org>',
+    })
+    assertEquals(commands.includes('UID SEARCH HEADER Message-ID "<a@example.org>"'), true)
+    assertEquals(result.messages.length, 1)
+    assertEquals(result.messages[0].from_address, 'client@example.org')
+    assertEquals(result.messages[0].provider_message_id, '<a@example.org>')
+    assertEquals(
+      result.messages[0].body_text.replaceAll('\r\n', '\n'),
+      body.replaceAll('\r\n', '\n'),
+    )
+    assertEquals(result.cursor.highUid, 9)
+  } finally {
+    setOpenImapConnectionForTests(null)
+  }
 })

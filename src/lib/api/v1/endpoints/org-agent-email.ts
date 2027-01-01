@@ -3,6 +3,8 @@ import type { ApiRequestFn } from '../request.js';
 import type {
 	ApiMailboxOAuthProvider,
 	ApiMailboxOAuthStart,
+	AgentInboxPage,
+	AgentInboxMessage,
 	ApiOrgAgentEmailAccount,
 	ApiOrgAgentEmailPutBody,
 	ApiOrgAgentEmailRun,
@@ -12,7 +14,22 @@ import type {
 import type { OrgAgentEmailEndpoints } from './types.js';
 
 export function createOrgAgentEmailEndpoints(request: ApiRequestFn): OrgAgentEmailEndpoints {
+	const inbox = '/api/v1/organisation/agent-email/inbox';
 	return {
+		inbox: async (view, offset) =>
+			(await request<AgentInboxPage>(inbox, { orgScoped: true, query: { view, offset } })).data,
+		message: async (id) =>
+			(await request<AgentInboxMessage>(inbox + '/' + encodeURIComponent(id), { orgScoped: true }))
+				.data,
+		review: async (id, version, action, reply) =>
+			(
+				await request<AgentInboxMessage>(inbox + '/' + encodeURIComponent(id) + '/' + action, {
+					orgScoped: true,
+					method: 'POST',
+					ifMatchVersion: version,
+					body: reply === undefined ? {} : { reply_text: reply }
+				})
+			).data,
 		get: async (signal) => {
 			try {
 				const { data } = await request<ApiOrgAgentEmailAccount>(

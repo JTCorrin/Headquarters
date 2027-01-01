@@ -59,6 +59,10 @@ export type ImapFetchOptions = {
   lookbackDays: number
   maxMessages: number
   maxBodyBytes: number
+  /** Agent mailbox only processes messages after the initial baseline. */
+  newOnly?: boolean
+  /** Target one historical message without changing a sync cursor. */
+  messageId?: string
   cursor?: MailboxSyncCursor
   onProgress?: (event: {
     message: InboundImapMessage
@@ -962,6 +966,21 @@ export function selectUidsForCycle(
   return { uids: older.slice(-n), mode: 'older' }
 }
 
+export function selectNewAgentUids(allUids: number[], cursor: MailboxSyncCursor, budget: number): {
+  uids: number[]
+  mode: 'newer' | 'idle'
+} {
+  const high = cursor.highUid ?? 0
+  if (cursor.highUid === null && !cursor.catchupComplete) {
+    // Existing mail must never trigger automatic replies on first connect or UID reset.
+    cursor.highUid = allUids.reduce((max, uid) => Math.max(max, uid), 0)
+    cursor.catchupComplete = true
+    return { uids: [], mode: 'idle' }
+  }
+  const uids = allUids.filter((uid) => uid > high).sort((a, b) => a - b).slice(0, budget)
+  return { uids, mode: uids.length ? 'newer' : 'idle' }
+}
+
 export function applyFetchedUid(
   cursor: MailboxSyncCursor,
   uid: number,
@@ -1305,21 +1324,18 @@ function extractUidList(untagged: string[]): number[] {
   return uids
 }
 
-/** Extract literal body after `BODY[...] {n}\\n`. */
-export function extractBodyLiteral(
-  block: string,
-  sectionPrefix: string,
-): string | null {
-  const idx = block.toUpperCase().indexOf(
-    `BODY[${sectionPrefix.toUpperCase()}`,
-  )
-  if (idx < 0) return null
-  const from = block.slice(idx)
-  const lit = from.match(/^BODY\[[^\]]*\](?:<[^>]+>)?\s*\{(\d+)\}\n/i)
-  if (!lit || lit.index === undefined) return null
-  const size = Number(lit[1])
-  const start = lit.index + lit[0].length
-  return from.slice(start, start + size)
+// commandInner keeps each protocol line and its exact literal together. Never
+// parse message content as protocol, or count decoded characters as wire bytes.
+export function extractBodyLiteral(block: string[], sectionPrefix: string): string | null {
+  for (const part of block) {
+    const boundary = part.indexOf('\n')
+    if (boundary < 0) continue
+    const metadata = part.slice(0, boundary).toUpperCase()
+    if (metadata.includes(`BODY[${sectionPrefix.toUpperCase()}`)) {
+      return part.slice(boundary + 1)
+    }
+  }
+  return null
 }
 
 function extractUid(block: string): number | null {
@@ -1339,10 +1355,13 @@ function parseInternalDate(raw: string | null): string {
   return d.toISOString()
 }
 
-function splitFetchBlocks(untagged: string[]): string[] {
-  const combined = untagged.join('\n')
-  const parts = combined.split(/(?=^\* \d+ FETCH )/m).filter((p) => /^\* \d+ FETCH /i.test(p))
-  return parts
+function splitFetchBlocks(untagged: string[]): string[][] {
+  const blocks: string[][] = []
+  for (const part of untagged) {
+    if (/^\* \d+ FETCH /i.test(part)) blocks.push([part])
+    else if (!part.startsWith('* ')) blocks.at(-1)?.push(part)
+  }
+  return blocks
 }
 
 /**
@@ -1401,10 +1420,11 @@ export async function runImapInboxSync(
 }
 
 function parseFetchBlockToMessage(
-  block: string,
+  block: string[],
   maxBodyBytes: number,
 ): InboundImapMessage | null {
-  const uid = extractUid(block)
+  const metadata = block.map((part) => part.split('\n', 1)[0]).join(' ')
+  const uid = extractUid(metadata)
   if (!uid) return null
   const headerRaw = extractBodyLiteral(block, 'HEADER.FIELDS') ?? ''
   const bodyRaw = extractBodyLiteral(block, 'TEXT') ?? ''
@@ -1443,7 +1463,7 @@ function parseFetchBlockToMessage(
     body_text: bodyText,
     body_html: bodyHtml,
     preview_text: bodyText.replace(/\s+/g, ' ').trim().slice(0, 160),
-    received_at: parseInternalDate(extractInternalDate(block)),
+    received_at: parseInternalDate(extractInternalDate(metadata)),
     body_truncated: truncated,
     imap_uid: uid,
     attachments: decoded.attachments,
@@ -1497,7 +1517,15 @@ async function fetchInboundFromImapInner(
       cursor = { ...cursor, uidvalidity }
     }
 
-    const search = await session.command('UID SEARCH ALL', 'IMAP SEARCH')
+    if (options.messageId !== undefined && !/^[!-~]{1,500}$/.test(options.messageId)) {
+      throw new ImapSyncError('invalid_message_id', 'Invalid message ID')
+    }
+    const search = await session.command(
+      options.messageId
+        ? 'UID SEARCH HEADER Message-ID ' + quoteImapString(options.messageId)
+        : 'UID SEARCH ALL',
+      'IMAP SEARCH',
+    )
     if (search.status !== 'OK') {
       throw new ImapSyncError(
         'imap_search_failed',
@@ -1508,11 +1536,11 @@ async function fetchInboundFromImapInner(
     }
 
     const allUids = extractUidList(search.untagged)
-    const selectedUids = selectUidsForCycle(
-      allUids,
-      cursor,
-      options.maxMessages,
-    )
+    // Advance the agent watermark oldest-first. Taking only the newest batch
+    // would silently skip external mail whenever more than one batch arrives.
+    const selectedUids = options.newOnly
+      ? selectNewAgentUids(allUids, cursor, options.maxMessages)
+      : selectUidsForCycle(allUids, cursor, options.maxMessages)
     if (selectedUids.mode === 'idle') {
       cursor = {
         ...cursor,
@@ -1525,12 +1553,14 @@ async function fetchInboundFromImapInner(
     }
 
     const headerSection =
-      'HEADER.FIELDS (FROM TO CC SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES CONTENT-TYPE CONTENT-TRANSFER-ENCODING)'
+      'HEADER.FIELDS (FROM TO CC SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES CONTENT-TYPE CONTENT-TRANSFER-ENCODING AUTO-SUBMITTED PRECEDENCE LIST-ID)'
     const fetchSpec = `UID INTERNALDATE BODY.PEEK[${headerSection}] BODY.PEEK[TEXT]<0.${
       Math.max(1, options.maxBodyBytes)
     }>`
 
-    const fetchOrder = [...selectedUids.uids].sort((a, b) => b - a)
+    const fetchOrder = options.newOnly
+      ? selectedUids.uids
+      : [...selectedUids.uids].sort((a, b) => b - a)
     for (const batch of chunkUids(fetchOrder, IMAP_FETCH_BATCH_SIZE)) {
       if (Date.now() >= deadline) {
         timedOut = true
@@ -1585,7 +1615,7 @@ async function fetchInboundFromImapInner(
     if (!timedOut) {
       cursor = {
         ...cursor,
-        catchupComplete: catchupIsComplete(allUids, cursor),
+        catchupComplete: options.newOnly || catchupIsComplete(allUids, cursor),
       }
     }
 

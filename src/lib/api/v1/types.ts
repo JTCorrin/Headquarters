@@ -1896,6 +1896,7 @@ export interface ApiOrgAgentEmailTestResult {
 }
 
 export interface ApiOrgAgentEmailSyncResult {
+	pending_review: number;
 	claimed: boolean;
 	scanned: number;
 	replied: number;
@@ -1904,6 +1905,28 @@ export interface ApiOrgAgentEmailSyncResult {
 	error_code: string | null;
 	error_message: string | null;
 }
+
+export interface AgentInboxSummary {
+	id: string;
+	subject: string | null;
+	sender_email: string;
+	created_at: string;
+	status: 'pending_review' | 'denied' | 'sending' | 'delivery_unknown' | 'replied';
+	reviewed_at: string | null;
+	reviewer_name: string | null;
+}
+
+export interface AgentInboxMessage extends AgentInboxSummary {
+	recipient_emails: string[];
+	inbox_body: string | null;
+	inbox_truncated: boolean;
+	reply_text: string | null;
+	review_version: number;
+	error_message: string | null;
+}
+
+export type AgentInboxAction = 'recover' | 'draft' | 'save' | 'approve' | 'deny';
+export type AgentInboxPage = { messages: AgentInboxSummary[]; total: number };
 
 export interface ApiOrgAgentEmailRun {
 	id: string;
@@ -1915,7 +1938,16 @@ export interface ApiOrgAgentEmailRun {
 	matched_membership_id: string | null;
 	matched_role: string | null;
 	subject: string | null;
-	status: 'processing' | 'replied' | 'sent' | 'ignored' | 'failed';
+	status:
+		| 'processing'
+		| 'replied'
+		| 'sent'
+		| 'ignored'
+		| 'failed'
+		| 'pending_review'
+		| 'denied'
+		| 'sending'
+		| 'delivery_unknown';
 	ignore_reason: string | null;
 	tool_calls_used: string[];
 	blocked_tools: string[];
