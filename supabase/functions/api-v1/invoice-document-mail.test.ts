@@ -1,4 +1,5 @@
 import { assertEquals, assertNotEquals } from 'jsr:@std/assert@1'
+import { PDFDocument } from 'npm:pdf-lib@1.17.1'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   renderInvoiceEmailTemplates,
@@ -86,6 +87,29 @@ Deno.test('buildInvoicePdfBytes returns a PDF header', async () => {
   })
   const head = new TextDecoder().decode(bytes.slice(0, 5))
   assertEquals(head, '%PDF-')
+})
+
+Deno.test('invoice PDF renders discounted lines and continues across pages', async () => {
+  const bytes = await buildInvoicePdfBytes({
+    orgName: 'Acme Ltd',
+    invoiceNumber: 'INV-2',
+    clientName: 'Client Co',
+    issueOn: '2026-08-01',
+    dueOn: '2026-08-31',
+    currency: 'GBP',
+    lines: Array.from({ length: 60 }, (_, i) => ({
+      description: `Item ${i + 1}`,
+      quantity: 1,
+      discountPercent: 10,
+      totalCents: 900,
+    })),
+    subtotalCents: 54000,
+    discountCents: 0,
+    taxCents: 0,
+    totalCents: 54000,
+  })
+  const pdf = await PDFDocument.load(bytes)
+  assertEquals(pdf.getPageCount(), 2)
 })
 
 Deno.test('sendInvoiceDocumentEmail sends separate third-party copy emails when enabled', async () => {

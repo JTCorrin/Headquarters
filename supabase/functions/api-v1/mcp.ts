@@ -1064,9 +1064,23 @@ const TOOLS: ToolDef[] = [
     },
   },
   {
+    name: 'delete_invoice_draft',
+    description:
+      'Delete a draft invoice from the invoice list without voiding it. Only use for an explicit deletion request. Check get_invoice first and use its current version. If the invoice is no longer a draft, stop and explain.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', format: 'uuid' },
+        version: { type: 'integer', minimum: 1 },
+      },
+      required: ['id', 'version'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'void_invoice',
     description:
-      'Void an invoice (POST /api/v1/invoices/{id}/void). Requires version for If-Match and void_reason. Optional idempotency_key for safe retries.',
+      'Void a draft or sent invoice only when the user explicitly requests voiding. This permanently retains a void record. Never substitute voiding for deletion. Only drafts can be deleted with delete_invoice_draft. Requires version for If-Match and void_reason. Optional idempotency_key for safe retries.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -2812,8 +2826,33 @@ export async function callTool(
         path,
         orgId,
         requestId,
+        apiKeyActorUserId(auth),
       )
       return await toolResultFromHttp(response)
+    }
+    case 'delete_invoice_draft': {
+      assertCanAccessInvoices(membership.role, 'DELETE')
+      if (auth.actorType !== 'user') {
+        throw new ApiError(403, 'FORBIDDEN', 'Deleting an invoice draft requires a signed-in user')
+      }
+      requireUserBackedActor(auth.userId)
+      const id = parseUuid(requireString(args, 'id'), 'id')
+      const version = requireVersion(args)
+      const path = `/api/v1/invoices/${id}`
+      const response = await handleInvoices(
+        syntheticRequest('DELETE', path, undefined, { 'if-match': `"${version}"` }),
+        db,
+        path,
+        orgId,
+        requestId,
+      )
+      if (response.status !== 204) return await toolResultFromHttp(response)
+      const payload = { data: { id, deleted: true } }
+      return {
+        content: [{ type: 'text', text: JSON.stringify(payload) }],
+        structuredContent: payload,
+        isError: false,
+      }
     }
     case 'void_invoice': {
       assertCanAccessInvoices(membership.role, 'POST')

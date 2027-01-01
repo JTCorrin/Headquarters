@@ -1,6 +1,7 @@
 import { assertEquals, assertRejects, assertThrows } from 'jsr:@std/assert@1'
 import { ApiError } from './http.ts'
 import { handleInvoices } from './invoices.ts'
+import { callTool } from './mcp.ts'
 
 const ORG_ID = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
 const INVOICE_ID = '33333333-3333-4444-8555-666666666666'
@@ -214,6 +215,76 @@ Deno.test('send with no recipients fails before mark-sent', async () => {
     rpcCalls.some((c) => c.name === 'send_invoice_idempotent'),
     false,
   )
+})
+
+Deno.test('MCP send_invoice replays a completed send using the API key actor without re-emailing', async () => {
+  const userId = crypto.randomUUID()
+  const { db, rpcCalls, tables } = makeDb({
+    document: invoiceDoc({ status: 'sent', version: 2 }),
+    markSent: () => ({ data: { ...sentEnvelope(), replay: true }, error: null }),
+  })
+  const result = await callTool(
+    {
+      db,
+      orgId: ORG_ID,
+      membership: { id: crypto.randomUUID(), role: 'member' },
+      userId,
+      actorType: 'api_key',
+      apiKeyId: crypto.randomUUID(),
+    },
+    'send_invoice',
+    { id: INVOICE_ID, version: 1, idempotency_key: 'repeat-send' },
+    'test',
+  )
+  assertEquals(result.isError, false)
+  assertEquals(rpcCalls.map(({ name, args }) => [name, args.p_actor_id]), [
+    ['get_invoice_document', userId],
+    ['send_invoice_idempotent', userId],
+  ])
+  assertEquals(rpcCalls[1].args.p_route, `/api/v1/invoices/${INVOICE_ID}/send`)
+  assertEquals(tables, [])
+})
+
+Deno.test('MCP draft deletion checks permissions and version and never voids', async () => {
+  const { db, rpcCalls } = makeDb({})
+  const auth = {
+    db,
+    orgId: ORG_ID,
+    membership: { id: crypto.randomUUID(), role: 'member' as const },
+    userId: crypto.randomUUID(),
+    actorType: 'user' as const,
+    apiKeyId: null,
+  }
+  const args = { id: INVOICE_ID, version: 1 }
+  const tool = 'delete_invoice_draft'
+  await assertRejects(
+    () => callTool({ ...auth, actorType: 'api_key' }, tool, args, 'test'),
+    ApiError,
+  )
+  for (const role of ['readonly', 'billing'] as const) {
+    await assertRejects(
+      () => callTool({ ...auth, membership: { ...auth.membership, role } }, tool, args, 'test'),
+      ApiError,
+    )
+  }
+  assertEquals(rpcCalls, [])
+  await assertRejects(
+    () => callTool(auth, tool, { ...args, version: 2 }, 'test'),
+    ApiError,
+    'version',
+  )
+  const result = await callTool(auth, tool, args, 'test')
+  assertEquals(result.structuredContent, { data: { id: INVOICE_ID, deleted: true } })
+  assertEquals(rpcCalls.map(({ name }) => name), [
+    'get_invoice_document',
+    'get_invoice_document',
+    'soft_delete_invoice_draft',
+  ])
+  assertEquals(rpcCalls[2].args, {
+    p_invoice_id: INVOICE_ID,
+    p_org_id: ORG_ID,
+    p_expected_version: 1,
+  })
 })
 
 Deno.test('unknown invoice action path 404s', () => {

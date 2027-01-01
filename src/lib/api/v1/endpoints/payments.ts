@@ -19,6 +19,7 @@ export function createPaymentsEndpoints(request: ApiRequestFn): PaymentsEndpoint
 					limit: params.limit,
 					cursor: params.cursor,
 					direction: params.direction,
+					include_invoice_allocations: params.include_invoice_allocations,
 					client_id: params.client_id,
 					vendor_id: params.vendor_id,
 					status: params.status,

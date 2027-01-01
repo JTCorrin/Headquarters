@@ -19,7 +19,6 @@
 	} from '$lib/api/v1/mappers.js';
 	import type { ApiClient } from '$lib/api/v1/types.js';
 	import type { EntityProject } from './entity-projects.svelte';
-	import { loadClientMoneyItems } from '$lib/crm/client-money-tab.js';
 	import {
 		emptyEntityEmailTabState,
 		loadEntityEmailTab,
@@ -39,7 +38,6 @@
 		type OrganisationCreateData
 	} from '$lib/schemas/organisation.js';
 	import type { InfoCardField } from './info-card.svelte';
-	import type { MoneySummaryItem } from './money-summary.svelte';
 	import type { ResourceViewState } from './resource-state-banner.svelte';
 	import type { TimelineComposerSubmit } from './timeline-composer.svelte';
 	import type { TimelineEvent, TimelineEventEditPatch } from './timeline.svelte';
@@ -72,7 +70,6 @@
 	let viewState = $state<ResourceViewState>({ kind: 'loading' });
 	let client = $state<ApiClient | null>(null);
 	let projects = $state<EntityProject[]>([]);
-	let moneyItems = $state<MoneySummaryItem[]>([]);
 	let emailTab = $state<EntityEmailTabState>(emptyEntityEmailTabState());
 	let timelineEvents = $state<TimelineEvent[]>([]);
 	let sharingId = $state<string | null>(null);
@@ -189,7 +186,6 @@
 	function resetOrgScopedState() {
 		client = null;
 		projects = [];
-		moneyItems = [];
 		emailTab = emptyEntityEmailTabState();
 		timelineEvents = [];
 		sharingId = null;
@@ -227,7 +223,7 @@
 				'member') as MembershipRole;
 			const isBilling = currentRole === 'billing';
 
-			const [tab, timeline, projectList, money] = await Promise.all([
+			const [tab, timeline, projectList] = await Promise.all([
 				isBilling
 					? Promise.resolve(emptyEntityEmailTabState())
 					: loadEntityEmailTab(api, 'client', clientId),
@@ -238,19 +234,16 @@
 						})
 					: api.projects.list({ client_id: clientId, limit: 50 }).catch(() => ({
 							data: [] as Awaited<ReturnType<typeof api.projects.list>>['data']
-						})),
-				loadClientMoneyItems(api, clientId, undefined, { includeQuotes: !isBilling })
+						}))
 			]);
 			if (isStale(epoch)) return;
 			emailTab = tab;
 			timelineEvents = timeline;
 			projects = projectList.data.map(toEntityProject);
-			moneyItems = money;
 		} catch (error) {
 			if (isStale(epoch)) return;
 			client = null;
 			projects = [];
-			moneyItems = [];
 			emailTab = emptyEntityEmailTabState();
 			timelineEvents = [];
 			if (isApiClientError(error) && (error.status === 404 || error.code === 'NOT_FOUND')) {
@@ -471,7 +464,7 @@
 						documentsEntityId={client.id}
 						documentsReloadKey={session.cacheGeneration}
 						{projects}
-						{moneyItems}
+						moneyApi={api}
 						clientId={client.id}
 						{onTimelineAdd}
 						onTimelineEdit={canMutateCrmRecords(role) ? onTimelineEdit : undefined}

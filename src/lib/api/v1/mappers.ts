@@ -409,8 +409,8 @@ export function toContactUpdateBody(data: ContactFormData): ApiContactUpdateBody
 	return toContactCreateBody(data);
 }
 
-function partyNameFromSnapshot(snapshot: unknown): string {
-	if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return '—';
+function partyNameFromSnapshot(snapshot: unknown, fallback = '—'): string {
+	if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return fallback;
 	const record = snapshot as Record<string, unknown>;
 	for (const key of ['name', 'display_name', 'client_name', 'company_name'] as const) {
 		const value = record[key];
@@ -422,7 +422,7 @@ function partyNameFromSnapshot(snapshot: unknown): string {
 		const name = nestedRecord.name ?? nestedRecord.display_name;
 		if (typeof name === 'string' && name.trim()) return name.trim();
 	}
-	return '—';
+	return fallback;
 }
 
 function formatMoney(cents: number, currency: string): string {
@@ -719,11 +719,14 @@ function invoiceListStatus(invoice: ApiInvoice, now = new Date()): string {
 	return invoiceStatusLabel(invoice.status);
 }
 
-export function toInvoiceListItem(invoice: ApiInvoice): InvoiceListItem {
+export function toInvoiceListItem(invoice: ApiInvoice, clientNameFallback = ''): InvoiceListItem {
 	return {
 		id: invoice.id,
 		number: invoice.number,
-		client: partyNameFromSnapshot(invoice.party_snapshot),
+		client: partyNameFromSnapshot(
+			invoice.party_snapshot,
+			invoice.client?.name.trim() || clientNameFallback.trim() || '—'
+		),
 		total: formatMoney(invoice.total_cents, invoice.currency),
 		status: invoiceListStatus(invoice),
 		dueOn: invoice.due_on
@@ -749,7 +752,7 @@ export function toInvoiceFormData(
 	return {
 		number: invoice.number ?? '',
 		clientId: invoice.client_id,
-		clientName: partyNameFromSnapshot(invoice.party_snapshot) || clientNameFallback,
+		clientName: partyNameFromSnapshot(invoice.party_snapshot, clientNameFallback || '—'),
 		currency,
 		issueOn: invoice.issue_on,
 		dueOn: invoice.due_on,

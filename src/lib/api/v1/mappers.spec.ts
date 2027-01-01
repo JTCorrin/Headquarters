@@ -428,6 +428,21 @@ describe('api mappers', () => {
 			voided_at: null,
 			void_reason: null
 		};
+		const scheduled = {
+			...sampleInvoice,
+			source: 'recurring' as const,
+			party_snapshot: {},
+			client: { name: 'Live client' }
+		};
+		expect(toInvoiceListItem(scheduled).client).toBe('Live client');
+		expect(
+			toInvoiceListItem({
+				...scheduled,
+				status: 'sent',
+				party_snapshot: { client: { name: 'Name at issue' } }
+			}).client
+		).toBe('Name at issue');
+		expect(toInvoiceListItem({ ...scheduled, client: null }).client).toBe('—');
 		expect(invoiceStatusLabel('draft')).toBe('Draft');
 		expect(toInvoiceListItem(sampleInvoice)).toEqual({
 			id: sampleInvoice.id,

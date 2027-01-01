@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { createApiV1Client } from '$lib/api/v1/client.js';
+import { createMockFetch } from '$lib/api/v1/mock-fetch.js';
 import type { ApiInvoice, ApiPayment, ApiQuote } from '$lib/api/v1/types.js';
 import {
 	mergeClientMoneyItems,
+	invoiceTotals,
+	loadClientMoneyItems,
 	toMoneySummaryItemFromInvoice,
 	toMoneySummaryItemFromPayment,
 	toMoneySummaryItemFromQuote
@@ -126,7 +130,7 @@ describe('client money tab mappers', () => {
 			label: 'Q-0140 · Annual',
 			amount: '£18,000.00',
 			status: 'Accepted',
-			date: '8 Jan',
+			date: '8 Jan 2026',
 			href: '/quotes/11111111-1111-4111-8111-111111111111'
 		});
 
@@ -146,15 +150,114 @@ describe('client money tab mappers', () => {
 			amount: '£4,500.00',
 			status: 'Allocated'
 		});
-		expect(pay.href).toBeUndefined();
+		expect(pay).not.toHaveProperty('href');
 	});
 
-	it('sorts newest first across kinds', () => {
+	it('prioritises overdue and open balances by due date, excluding drafts and voids from totals', () => {
 		const items = mergeClientMoneyItems(
-			[quote({ issue_on: '2026-01-08' })],
-			[invoice({ issue_on: '2026-02-01' })],
-			[payment({ occurred_on: '2026-02-03' })]
+			[],
+			[
+				invoice(),
+				invoice({ id: 'draft', status: 'draft' }),
+				invoice({ id: 'void', status: 'void' }),
+				invoice({
+					id: 'future',
+					status: 'sent',
+					currency: 'EUR',
+					due_on: '2026-03-15',
+					paid_cents: 0,
+					balance_due_cents: 450000
+				}),
+				invoice({
+					id: 'today',
+					status: 'sent',
+					due_on: '2026-03-10',
+					paid_cents: 0,
+					balance_due_cents: 450000
+				}),
+				invoice({ id: 'late', status: 'partial', paid_cents: 150000, balance_due_cents: 300000 })
+			],
+			[],
+			new Date('2026-03-10T23:59:59Z')
 		);
-		expect(items.map((i) => i.kind)).toEqual(['payment', 'invoice', 'quote']);
+		const invoices = items.filter((item) => item.kind === 'invoice');
+		expect(invoices.map((i) => i.id)).toEqual([
+			'late',
+			'today',
+			'future',
+			'draft',
+			invoice().id,
+			'void'
+		]);
+		expect(invoices.map((i) => i.status)).toEqual([
+			'Overdue',
+			'Sent',
+			'Sent',
+			'Draft',
+			'Paid',
+			'Void'
+		]);
+		expect(invoiceTotals(invoices)).toEqual(
+			new Map([
+				['GBP', { outstanding: 750000, overdue: 300000, paid: 600000 }],
+				['EUR', { outstanding: 450000, overdue: 0, paid: 0 }]
+			])
+		);
+	});
+
+	it('matches split payments by active allocation, never by reference', () => {
+		const items = mergeClientMoneyItems(
+			[],
+			[invoice(), invoice({ id: 'other', number: 'INV-2' })],
+			[
+				payment({
+					reference: 'Batch',
+					invoice_allocations: [
+						{ invoice_id: invoice().id, amount_cents: 10000 },
+						{ invoice_id: 'other', amount_cents: 440000 }
+					]
+				}),
+				payment({ id: 'reversed', status: 'reversed', invoice_allocations: [] }),
+				payment({
+					id: 'undo',
+					reverses_payment_id: 'reversed',
+					status: 'completed',
+					invoice_allocations: []
+				})
+			]
+		);
+		expect(items[0]).toMatchObject({
+			payments: [{ label: '3 Feb 2026 · Bank · Batch', amount: '£100.00' }]
+		});
+		expect(items[2]).toMatchObject({
+			invoices: [
+				{ label: 'INV-0875', amount: '£100.00' },
+				{ label: 'INV-2', amount: '£4,400.00' }
+			]
+		});
+		expect(items[4]).toMatchObject({ status: 'Reversal', invoices: [] });
+	});
+
+	it('loads older outstanding invoices even when the payments request fails and quotes are restricted', async () => {
+		const fetch = createMockFetch({
+			'GET /api/v1/invoices': async (req) =>
+				new URL(req.url).searchParams.get('cursor') === 'older'
+					? {
+							body: {
+								data: [
+									invoice({ id: 'late', status: 'sent', paid_cents: 0, balance_due_cents: 450000 })
+								]
+							}
+						}
+					: { body: { data: [invoice()], meta: { next_cursor: 'older' } } },
+			'GET /api/v1/payments': async () => ({
+				status: 500,
+				body: { error: { message: 'unavailable' } }
+			})
+		});
+		const api = createApiV1Client({ fetch, getOrgId: () => ORG });
+		const result = await loadClientMoneyItems(api, CLIENT, undefined, { includeQuotes: false });
+		expect(result.failed).toEqual(['payments']);
+		expect(result.items.map((item) => item.id)).toEqual(['late', invoice().id]);
 	});
 });

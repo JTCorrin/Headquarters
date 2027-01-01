@@ -98,6 +98,7 @@ function memoryStorage(seed: Record<string, string> = {}) {
 
 describe('InvoicesPage integration', () => {
 	it('lists draft invoices with X-Org-Id and creates a blank draft', async () => {
+		await page.viewport(1280, 800);
 		const seenOrgHeaders: string[] = [];
 		let createBody: unknown;
 		let createdId: string | null = null;
@@ -124,7 +125,7 @@ describe('InvoicesPage integration', () => {
 				return {
 					body: {
 						data: [
-							sampleInvoice(),
+							sampleInvoice({ source: 'recurring', party_snapshot: {} }),
 							sampleInvoice({
 								id: '33333333-3333-4444-8555-666666666666',
 								number: 'INV-0003',
@@ -159,7 +160,8 @@ describe('InvoicesPage integration', () => {
 					body: {
 						data: sampleInvoice({
 							id: '22222222-3333-4444-8555-666666666666',
-							number: 'INV-0002'
+							number: 'INV-0002',
+							party_snapshot: {}
 						})
 					}
 				};
@@ -176,6 +178,13 @@ describe('InvoicesPage integration', () => {
 		});
 
 		await expect.element(page.getByRole('link', { name: 'INV-0001' })).toBeInTheDocument();
+		await expect
+			.element(
+				page
+					.getByRole('row', { name: /INV-0001/ })
+					.getByRole('cell', { name: 'Northwind', exact: true })
+			)
+			.toBeVisible();
 		await expect.element(page.getByRole('link', { name: 'INV-0003' })).toBeInTheDocument();
 		await expect.element(page.getByRole('link', { name: 'INV-0004' })).toBeInTheDocument();
 		expect(seenOrgHeaders[0]).toBe(ORG_A);
@@ -184,6 +193,9 @@ describe('InvoicesPage integration', () => {
 		await page.getByTestId('invoice-form').getByRole('button', { name: 'Save invoice' }).click();
 
 		await expect.element(page.getByRole('link', { name: 'INV-0002' })).toBeInTheDocument();
+		await expect
+			.element(page.getByRole('row', { name: /INV-0002/ }))
+			.toHaveTextContent('Northwind');
 		expect(createBody).toMatchObject({
 			client_id: CLIENT_ID,
 			currency: 'GBP',

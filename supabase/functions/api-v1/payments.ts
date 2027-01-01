@@ -575,7 +575,7 @@ async function listPayments(
 
   // Org-scoped join RPC — avoids max_rows truncation when filtering by document.
   const cursor = cursorParam ? decodePaymentCursor(cursorParam) : null
-  const { data, error } = await db.rpc('list_payments', {
+  const query = db.rpc('list_payments', {
     p_org_id: orgId,
     p_limit: limit + 1,
     p_cursor_created_at: cursor?.created_at ?? null,
@@ -587,6 +587,13 @@ async function listPayments(
     p_invoice_id: invoiceIdParam ? parseUuid(invoiceIdParam, 'invoice_id') : null,
     p_bill_id: billIdParam ? parseUuid(billIdParam, 'bill_id') : null,
   })
+  // Embed active allocations in the same org-scoped query, including split payments.
+  const { data, error } = url.searchParams.get('include_invoice_allocations') === 'true'
+    ? await query
+      .select('*,invoice_allocations:payment_allocations(invoice_id,amount_cents)')
+      .is('invoice_allocations.reversed_at', null)
+      .not('invoice_allocations.invoice_id', 'is', null)
+    : await query
   if (error) throw databaseError(error, requestId)
   const rows = (data ?? []) as PaymentRow[]
   const page = rows.slice(0, limit)

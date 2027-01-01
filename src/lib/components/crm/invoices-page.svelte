@@ -200,7 +200,10 @@
 				} while (quoteCursor);
 			}
 
-			rows = listed.data.map(toInvoiceListItem);
+			const clientNames = new Map(clients.data.map((client) => [client.id, client.name]));
+			rows = listed.data.map((invoice) =>
+				toInvoiceListItem(invoice, clientNames.get(invoice.client_id))
+			);
 			clientOptions = clients.data.map((c) => ({ id: c.id, name: c.name }));
 			contactOptions = contacts.data.map((c) => ({
 				id: c.id,
@@ -240,7 +243,8 @@
 				? await api.invoices.createFromQuote({ quote_id: form.quoteId })
 				: await api.invoices.create(toInvoiceCreateBody(form));
 			if (isStale(epoch)) return false;
-			rows = [toInvoiceListItem(created), ...rows];
+			const clientName = clientOptions.find((client) => client.id === created.client_id)?.name;
+			rows = [toInvoiceListItem(created, clientName), ...rows];
 			viewState = { kind: 'ready' };
 			resetCreateForm();
 			drawerOpen = false;

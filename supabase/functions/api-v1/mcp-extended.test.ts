@@ -6,7 +6,7 @@ import {
   parseFolderPathSegments,
   resolveMcpDocumentMimeType,
 } from './documents.ts'
-import { listMcpTools } from './mcp.ts'
+import { callTool, listMcpTools } from './mcp.ts'
 import { filterToolsForAuth, isWriteMcpTool, type McpActorAuth } from './mcp-extended.ts'
 import { validateTimelineNotePatchBody } from './timeline-events.ts'
 
@@ -54,6 +54,7 @@ Deno.test('filterToolsForAuth hides user-only notes/inbox tools from api_key act
   const apiKeyTools = new Set(
     filterToolsForAuth(listMcpTools(), fakeAuth('owner', 'api_key')).map((t) => t.name),
   )
+  assertEquals(apiKeyTools.has('delete_invoice_draft'), false)
   assertEquals(apiKeyTools.has('list_notes'), false)
   assertEquals(apiKeyTools.has('list_my_emails'), false)
   assert(apiKeyTools.has('search_crm'))
@@ -65,6 +66,7 @@ Deno.test('filterToolsForAuth hides user-only notes/inbox tools from api_key act
   const userTools = new Set(
     filterToolsForAuth(listMcpTools(), fakeAuth('owner', 'user')).map((t) => t.name),
   )
+  assert(userTools.has('delete_invoice_draft'))
   assert(userTools.has('list_notes'))
   assert(userTools.has('list_my_emails'))
   assert(userTools.has('compose_entity_email'))
@@ -74,6 +76,51 @@ Deno.test('filterToolsForAuth hides user-only notes/inbox tools from api_key act
   assert(userTools.has('pause_recurring_invoice'))
   assert(userTools.has('resume_recurring_invoice'))
   assert(userTools.has('cancel_recurring_invoice'))
+})
+
+Deno.test('recurring invoice tools route lifecycle commands with the current version', async () => {
+  const auth = fakeAuth('member', 'user')
+  const id = crypto.randomUUID()
+  for (const command of ['activate', 'pause', 'resume', 'cancel']) {
+    auth.db = {
+      rpc(name: string, args: Record<string, unknown>) {
+        assertEquals(name, 'recurring_schedule_lifecycle_idempotent')
+        assertEquals(args.p_command, command)
+        assertEquals(args.p_route, `/api/v1/recurring-invoice-schedules/${id}/${command}`)
+        assertEquals(args.p_schedule_id, id)
+        assertEquals(args.p_org_id, ORG_ID)
+        assertEquals(args.p_expected_version, 4)
+        return { data: { response_body: { data: { id, version: 5 } } }, error: null }
+      },
+    } as unknown as McpActorAuth['db']
+    const result = await callTool(auth, `${command}_recurring_invoice`, { id, version: 4 }, 'req')
+    assertEquals(result.structuredContent, { data: { id, version: 5 } })
+  }
+})
+
+Deno.test('update_recurring_invoice sends only the requested changes and preserves lines', async () => {
+  const auth = fakeAuth('member', 'user')
+  const id = crypto.randomUUID()
+  const schedule = { id, version: 6, status: 'paused', day_of_month: 17 }
+  auth.db = {
+    rpc(name: string, args: Record<string, unknown>) {
+      assertEquals(name, 'save_recurring_schedule_draft')
+      assertEquals(args, {
+        p_org_id: ORG_ID,
+        p_schedule_id: id,
+        p_expected_version: 5,
+        p_payload: { day_of_month: 17 },
+        p_lines: null,
+      })
+      return { data: { schedule }, error: null }
+    },
+  } as unknown as McpActorAuth['db']
+  const result = await callTool(auth, 'update_recurring_invoice', {
+    id,
+    version: 5,
+    day_of_month: 17,
+  }, 'req')
+  assertEquals(result.structuredContent, { data: { ...schedule, lines: [], recipients: [] } })
 })
 
 Deno.test('document MCP tools expose organisation browsing, reading, and search_crm documents', () => {

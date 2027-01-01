@@ -44,6 +44,7 @@ describe('assistant catalog & policy', () => {
 		for (const gated of [
 			'send_invoice',
 			'void_invoice',
+			'delete_invoice_draft',
 			'send_quote',
 			'accept_quote',
 			'create_payment',

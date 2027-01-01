@@ -61,6 +61,12 @@
 					label: 'INV-0875',
 					amount: '£4,500.00',
 					status: 'Paid',
+					group: 'paid',
+					currency: 'GBP',
+					due: '1 Mar 2026',
+					paidCents: 450000,
+					balanceCents: 0,
+					payments: [{ label: '3 Feb 2026 · Bank', amount: '£4,500.00' }],
 					date: 'Feb 1'
 				},
 				{
@@ -68,7 +74,8 @@
 					kind: 'payment',
 					label: 'Bank · INV-0875',
 					amount: '£4,500.00',
-					status: 'Matched',
+					status: 'Allocated',
+					invoices: [{ label: 'INV-0875', amount: '£4,500.00', href: '/invoices/m2' }],
 					date: 'Feb 3'
 				}
 			],

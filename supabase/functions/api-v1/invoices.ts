@@ -610,7 +610,7 @@ async function listInvoices(
 
   let query = db
     .from('invoices')
-    .select(INVOICE_SELECT)
+    .select(`${INVOICE_SELECT},client:clients!invoices_client_fk(name)`)
     .eq('org_id', orgId)
     .is('deleted_at', null)
     .order('created_at', { ascending: false })

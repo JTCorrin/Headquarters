@@ -27,6 +27,7 @@ export type MembershipRole = Database['public']['Tables']['memberships']['Row'][
 export const AUTONOMOUS_BLOCKED_TOOLS = new Set<string>([
   'send_invoice',
   'void_invoice',
+  'delete_invoice_draft',
   'send_quote',
   'accept_quote',
   'reject_quote',
@@ -38,6 +39,10 @@ export const AUTONOMOUS_BLOCKED_TOOLS = new Set<string>([
   'send_agent_email',
   'launch_campaign',
   'cancel_campaign',
+  'activate_recurring_invoice',
+  'pause_recurring_invoice',
+  'resume_recurring_invoice',
+  'cancel_recurring_invoice',
   'convert_lead',
   'delete_card',
   'delete_email_template',

@@ -57,7 +57,14 @@ Deno.test('resolveJobDeliveryPlan handles auto, in_app, email, and both channels
   assert(bothInactive.warning !== null)
 })
 
+Deno.test('autonomous runs cannot change recurring schedule status without approval', () => {
+  for (const command of ['activate', 'pause', 'resume', 'cancel']) {
+    assert(AUTONOMOUS_BLOCKED_TOOLS.has(`${command}_recurring_invoice`))
+  }
+})
+
 Deno.test('autonomous tool policy blocks recursive job scheduling while allowing safe document filing', () => {
+  assert(AUTONOMOUS_BLOCKED_TOOLS.has('delete_invoice_draft'))
   assert(AUTONOMOUS_BLOCKED_TOOLS.has('create_assistant_job'))
   assert(AUTONOMOUS_BLOCKED_TOOLS.has('update_assistant_job'))
   assert(AUTONOMOUS_BLOCKED_TOOLS.has('delete_assistant_job'))

@@ -429,6 +429,8 @@ export type ApiInvoiceStatus = 'draft' | 'sent' | 'partial' | 'paid' | 'void';
 export type ApiInvoiceSource = 'manual' | 'quote' | 'recurring';
 
 export interface ApiInvoice {
+	/** Live client name included by the list endpoint, including for drafts without a snapshot. */
+	client?: { name: string } | null;
 	id: string;
 	org_id: string;
 	created_at: string;
@@ -2685,6 +2687,8 @@ export interface ApiPayment {
 	metadata: unknown;
 	/** Present when list/get joins active allocation totals. */
 	allocated_cents?: number;
+	/** Active allocations returned when include_invoice_allocations is requested. */
+	invoice_allocations?: { invoice_id: string; amount_cents: number }[];
 }
 
 export interface ApiPaymentAllocation {
@@ -2743,6 +2747,7 @@ export interface ApiPaymentReverseBody {
 }
 
 export interface ApiPaymentListParams {
+	include_invoice_allocations?: boolean;
 	limit?: number;
 	cursor?: string;
 	direction?: ApiPaymentDirection;

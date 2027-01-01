@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { getAbortSignal } from 'svelte';
+	import { loadClientMoneyItems } from '$lib/crm/client-money-tab.js';
 	import type { SuperForm } from 'sveltekit-superforms';
 	import type { ApiV1Client } from '$lib/api/v1/client.js';
 	import type { DocumentFormData } from '$lib/schemas/document.js';
@@ -68,6 +70,7 @@
 		editDrawerOpen?: boolean;
 		viewState?: ResourceViewState;
 		moneyItems?: MoneySummaryItem[];
+		moneyApi?: ApiV1Client;
 		projects?: EntityProject[];
 		/** Client id for New quote deep-link (`/quotes?client_id=&new=1`). */
 		clientId?: string;
@@ -132,6 +135,7 @@
 		editDrawerOpen = $bindable(false),
 		viewState = { kind: 'ready' },
 		moneyItems = [],
+		moneyApi,
 		projects = [],
 		clientId,
 		showNav = true,
@@ -165,6 +169,13 @@
 
 	let activeTab = $state('details');
 	let composingNew = $state(false);
+	const money = $derived(
+		activeTab === 'money' && moneyApi && clientId
+			? loadClientMoneyItems(moneyApi, clientId, getAbortSignal(), {
+					includeQuotes: role !== 'billing'
+				})
+			: null
+	);
 
 	const newQuoteHref = $derived(
 		clientId ? `/quotes?client_id=${encodeURIComponent(clientId)}&new=1` : '/quotes?new=1'
@@ -345,7 +356,17 @@
 							<p class="text-sm text-muted-foreground">Select a client to browse documents.</p>
 						{/if}
 					{:else if active === 'money'}
-						<MoneySummary items={moneyItems} />
+						{#if money}
+							{#await money}
+								<p role="status" class="text-sm text-muted-foreground">
+									Loading financial records…
+								</p>
+							{:then result}
+								<MoneySummary {...result} />
+							{/await}
+						{:else}
+							<MoneySummary items={moneyItems} />
+						{/if}
 					{:else}
 						<EntityProjects {projects} />
 					{/if}

@@ -40,7 +40,7 @@ function truncate(text: string, max: number): string {
 
 export async function buildInvoicePdfBytes(input: InvoicePdfInput): Promise<Uint8Array> {
   const pdf = await PDFDocument.create()
-  const page = pdf.addPage([595.28, 841.89])
+  let page = pdf.addPage([595.28, 841.89])
   const font = await pdf.embedFont(StandardFonts.Helvetica)
   const fontBold = await pdf.embedFont(StandardFonts.HelveticaBold)
 
@@ -105,19 +105,28 @@ export async function buildInvoicePdfBytes(input: InvoicePdfInput): Promise<Uint
   const colUnit = 370
   const colTotal = 470
 
-  drawText('Description', colDesc, 10, true, muted)
-  page.drawText('Qty', { x: colQty, y, size: 10, font: fontBold, color: muted })
-  page.drawText('Unit', { x: colUnit, y, size: 10, font: fontBold, color: muted })
-  page.drawText('Total', { x: colTotal, y, size: 10, font: fontBold, color: muted })
-  y -= lineHeight + 4
+  function drawColumns() {
+    drawText('Description', colDesc, 10, true, muted)
+    drawText('Qty', colQty, 10, true, muted)
+    drawText('Unit', colUnit, 10, true, muted)
+    drawText('Total', colTotal, 10, true, muted)
+    y -= lineHeight + 4
+  }
 
+  drawColumns()
   for (const line of input.lines) {
-    if (y < margin + 120) break
+    if (y < margin + 120) {
+      page = pdf.addPage([page.getWidth(), page.getHeight()])
+      y = page.getHeight() - margin
+      drawText(`Invoice ${input.invoiceNumber} (continued)`, margin, 12, true)
+      y -= 24
+      drawColumns()
+    }
     const discount = line.discountPercent != null && line.discountPercent > 0
       ? Number(line.discountPercent)
       : 0
     const desc = discount > 0
-      ? `${truncate(line.description, 40)} (−${discount}%)`
+      ? `${truncate(line.description, 40)} (-${discount}%)`
       : truncate(line.description, 52)
     drawText(desc, colDesc, 10)
     page.drawText(String(line.quantity), { x: colQty, y, size: 10, font, color: black })

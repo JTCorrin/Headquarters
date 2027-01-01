@@ -51,6 +51,7 @@ export type McpToolDef = {
 }
 
 const USER_ONLY_TOOLS = new Set([
+  'delete_invoice_draft',
   'list_notes',
   'get_note',
   'create_note',
@@ -550,7 +551,7 @@ export const EXTENDED_TOOLS: McpToolDef[] = [
   {
     name: 'update_recurring_invoice',
     description:
-      'Update a recurring invoice schedule (PATCH /api/v1/recurring-invoice-schedules/{id}). Requires version for If-Match.',
+      'Update a draft or paused recurring invoice schedule. Send only changed fields. Supplying lines or recipients replaces that entire list. For an active schedule, pause it first, update it, then resume after a successful update unless the user wants it paused. Use the version returned by each preceding step. Leave previously paused schedules paused unless asked to resume.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -796,7 +797,7 @@ export const EXTENDED_TOOLS: McpToolDef[] = [
   {
     name: 'send_agent_email',
     description:
-      'Send an email from the organisation’s Headquarters AI Agent mailbox to colleagues, the signed-in user, or external recipients. Requires Agent Email to be configured under Organisation → Integrations. Billing and readonly roles may only email themselves.',
+      'Send a text email from the organisation’s Headquarters AI Agent mailbox. This tool cannot attach PDFs or send invoices. Use send_invoice for invoice delivery. Requires Agent Email to be configured under Organisation → Integrations. Billing and readonly roles may only email themselves.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1955,7 +1956,7 @@ export async function callExtendedTool(
       if (role === 'billing' || role === 'readonly') {
         throw new ApiError(403, 'FORBIDDEN', 'This membership cannot modify recurring schedules')
       }
-      const command = toolName.replace('_recurring_invoice', '')
+      const command = name.replace('_recurring_invoice', '')
       const id = parseUuid(requireString(args, 'id'), 'id')
       const version = requireVersion(args)
       const path = `/api/v1/recurring-invoice-schedules/${id}/${command}`

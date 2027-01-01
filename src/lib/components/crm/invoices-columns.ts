@@ -38,7 +38,8 @@ export const invoiceColumns: ColumnDef<InvoiceRow>[] = [
 		cell: ({ row }) =>
 			renderComponent(InvoiceNumberLink, {
 				id: row.original.id,
-				number: row.original.number
+				number: row.original.number,
+				client: row.original.client
 			})
 	},
 	{

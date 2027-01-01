@@ -1,3 +1,4 @@
+import '../../../routes/layout.css';
 import { describe, expect, it } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import { page } from 'vitest/browser';
@@ -218,6 +219,7 @@ describe('ClientPage money tab', () => {
 			},
 			'GET /api/v1/payments': async (request) => {
 				const url = new URL(request.url);
+				expect(url.searchParams.get('include_invoice_allocations')).toBe('true');
 				paymentQueries.push(
 					`${url.searchParams.get('client_id') ?? ''}|${url.searchParams.get('direction') ?? ''}`
 				);
@@ -226,6 +228,7 @@ describe('ClientPage money tab', () => {
 						data: [
 							{
 								id: PAYMENT_ID,
+								invoice_allocations: [{ invoice_id: INVOICE_ID, amount_cents: 450000 }],
 								org_id: ORG_A,
 								created_at: '2026-02-03T00:00:00Z',
 								updated_at: '2026-02-03T00:00:00Z',
@@ -260,14 +263,21 @@ describe('ClientPage money tab', () => {
 		await expect.element(page.getByRole('heading', { name: 'Northwind' })).toBeInTheDocument();
 		await page.getByRole('tab', { name: 'Money' }).click();
 
-		await expect.element(page.getByText('Q-0140 · Annual')).toBeInTheDocument();
-		await expect.element(page.getByText('INV-0875', { exact: true })).toBeInTheDocument();
-		await expect.element(page.getByText('Bank · INV-0875')).toBeInTheDocument();
-
-		const quoteLink = page.getByRole('link', { name: /Q-0140 · Annual/ });
-		await expect.element(quoteLink).toHaveAttribute('href', `/quotes/${QUOTE_ID}`);
+		await expect.element(page.getByRole('table', { name: 'Invoices' })).toBeInTheDocument();
 		const invoiceLink = page.getByRole('link', { name: /INV-0875/ });
 		await expect.element(invoiceLink).toHaveAttribute('href', `/invoices/${INVOICE_ID}`);
+		await page.getByText('1 payment', { exact: true }).click();
+		await expect.element(page.getByText(/3 Feb 2026 · Bank · INV-0875/)).toBeVisible();
+
+		await page.getByRole('tab', { name: /Payments/ }).click();
+		await expect.element(page.getByText('Bank · INV-0875', { exact: true })).toBeVisible();
+		await expect
+			.element(page.getByRole('link', { name: 'INV-0875' }))
+			.toHaveAttribute('href', `/invoices/${INVOICE_ID}`);
+
+		await page.getByRole('tab', { name: /Quotes/ }).click();
+		const quoteLink = page.getByRole('link', { name: /Q-0140 · Annual/ });
+		await expect.element(quoteLink).toHaveAttribute('href', `/quotes/${QUOTE_ID}`);
 
 		expect(quoteQueries).toEqual([CLIENT_ID]);
 		expect(invoiceQueries).toEqual([CLIENT_ID]);

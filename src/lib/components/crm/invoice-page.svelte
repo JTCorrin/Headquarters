@@ -313,7 +313,10 @@
 
 	function applyDocument(document: ApiInvoiceDocument) {
 		invoice = document;
-		const formData = toInvoiceFormData(document);
+		const formData = toInvoiceFormData(
+			document,
+			clientOptions.find((c) => c.id === document.client_id)?.name
+		);
 		invoiceForm.form.set(formData);
 		const mapped = mapLines(document);
 		lines = mapped;
@@ -354,7 +357,6 @@
 			if (isStale(epoch)) return;
 
 			taxRates = rates;
-			applyDocument(result.data);
 			const brandingResource = toOrganisationBrandingResource(branding);
 			orgAddressLines = formatOrgLetterheadLines(brandingResource);
 			orgLogoDataUrl = await loadOrgLogoDataUrl(brandingResource.logo_url);
@@ -364,6 +366,7 @@
 				name: c.name,
 				taxExempt: Boolean(c.tax_exempt)
 			}));
+			applyDocument(result.data);
 			products = catalog.data.map((p) => toCatalogProductOption(p, taxRates));
 			lineForm.form.set(emptyLineForm());
 

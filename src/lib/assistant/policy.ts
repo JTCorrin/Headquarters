@@ -11,6 +11,7 @@ import { isToolUIPart, type UIMessage } from 'ai';
 export const APPROVAL_REQUIRED_TOOLS = new Set<string>([
 	'send_invoice',
 	'void_invoice',
+	'delete_invoice_draft',
 	'send_quote',
 	'accept_quote',
 	'reject_quote',
@@ -110,8 +111,10 @@ export function approvalReasonForTool(toolName: string): string {
 	switch (toolName) {
 		case 'send_invoice':
 			return 'Emails the invoice PDF to the client and marks it sent.';
+		case 'delete_invoice_draft':
+			return 'Removes this draft from your invoice list without creating a void record.';
 		case 'void_invoice':
-			return 'Permanently voids this invoice in your books.';
+			return 'Keeps a permanent void record in your books. Only drafts can be deleted.';
 		case 'send_quote':
 			return 'Marks this quote as sent and locks draft editing.';
 		case 'accept_quote':
@@ -205,6 +208,7 @@ const TOOL_LABELS: Record<string, string> = {
 	mark_invoice_sent: 'Mark invoice sent',
 	send_invoice: 'Email & send invoice',
 	void_invoice: 'Void invoice',
+	delete_invoice_draft: 'Delete invoice draft',
 	create_invoice_from_quote: 'Create invoice from quote',
 	list_payments: 'List payments',
 	get_payment: 'Get payment',
